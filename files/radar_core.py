@@ -10,7 +10,7 @@ import pandas as pd
 import requests
 
 URLS = ["https://api.binance.com", "https://data-api.binance.vision"]
-PASTA = Path("dados")
+PASTA = Path(__file__).resolve().parent / "dados"
 
 COLUNAS = ["ret_24h", "ret_7d", "dist_sma50", "dist_sma200", "rsi14",
            "atr_rel", "vol_rel", "dist_max90d", "dist_min90d"]
