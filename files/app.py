@@ -1,0 +1,169 @@
+"""
+Radar de Situações Parecidas - painel de risco para criptoativos.
+Rodar localmente:  streamlit run app.py
+"""
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+import radar_core as rc
+
+st.set_page_config(page_title="Radar de Situações Parecidas", page_icon="📡", layout="wide")
+
+
+# ---------------------------------------------------------------------------
+# Dados (com cache de 1 hora, para não baixar a cada clique)
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=3600, show_spinner="Atualizando os dados do mercado...")
+def dados_e_features(symbol):
+    df, aviso = rc.carregar_ou_atualizar(symbol)
+    return df, rc.calcular_features(df), aviso
+
+
+@st.cache_data(ttl=3600, show_spinner="Procurando situações parecidas...")
+def radar(symbol, k, mesmo_regime):
+    df, feats, _ = dados_e_features(symbol)
+    return rc.analisar(df, feats, k=k, mesmo_regime=mesmo_regime)
+
+
+@st.cache_data(show_spinner=False)
+def carregar_backtest(symbol):
+    arquivo = Path("dados") / f"{symbol}_backtest.csv"
+    return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
+
+
+# ---------------------------------------------------------------------------
+# Barra lateral
+# ---------------------------------------------------------------------------
+st.sidebar.header("Configuração")
+symbol = st.sidebar.selectbox("Ativo", ["BTCUSDT", "ETHUSDT"])
+k = st.sidebar.slider("Quantas situações parecidas usar", 20, 200, 50, step=10)
+mesmo_regime = st.sidebar.checkbox("Comparar só com o mesmo regime de mercado", value=True)
+
+validado = (symbol == "BTCUSDT" and k == 50 and mesmo_regime)
+if not validado:
+    st.sidebar.warning("Esta configuração não foi validada no backtest. "
+                       "O nível de risco só aparece com BTCUSDT, 50 situações e mesmo regime.")
+
+# ---------------------------------------------------------------------------
+# Carrega tudo
+# ---------------------------------------------------------------------------
+try:
+    df, feats, aviso = dados_e_features(symbol)
+except RuntimeError:
+    st.error("Não consegui baixar os dados agora e não há dados salvos. Tente de novo em alguns minutos.")
+    st.stop()
+
+res = radar(symbol, k, mesmo_regime)
+bt = carregar_backtest(symbol)
+
+st.title("📡 Radar de Situações Parecidas")
+st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
+if aviso:
+    st.warning(aviso)
+
+c1, c2, c3 = st.columns(3)
+c1.metric(symbol, f"US$ {df['close'].iloc[-1]:,.2f}")
+c2.metric("Regime de mercado", {"bull": "Alta", "bear": "Baixa", "lateral": "Lateral"}[res["regime"]])
+c3.metric("Dados até", f"{df.index[-1]:%d/%m %H:%M} UTC")
+
+aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Como funciona"])
+
+# ---------------------------------------------------------------------------
+# Aba HOJE
+# ---------------------------------------------------------------------------
+with aba_hoje:
+    st.subheader("Quanto o preço costuma se mexer a partir de situações como a de agora")
+    colunas = st.columns(3)
+    for coluna, nome in zip(colunas, rc.HORIZONTES):
+        amp, base = res["amp"][nome], res["amp_base"][nome]
+        with coluna:
+            st.metric(f"Movimento típico em {nome}", f"±{amp * 100:.1f}%",
+                      f"{amp / base:.1f}x o normal", delta_color="off")
+            if bt is not None and validado:
+                nivel = rc.nivel_risco(amp, bt, nome)
+                cor = {"baixo": "green", "médio": "orange", "alto": "red"}[nivel]
+                st.markdown(f"Risco previsto: :{cor}[**{nivel}**]")
+            else:
+                st.caption("Nível de risco indisponível (falta o arquivo de backtest ou a configuração é diferente da validada).")
+
+    st.subheader("Cenários nos casos parecidos")
+    st.dataframe(res["tabela"])
+    st.caption("Cenário ruim e bom: 10% dos casos terminaram pior (ou melhor) que esse valor. "
+               "Queda no caminho: o pior ponto atingido antes do fim do prazo.")
+
+    with st.expander("E a direção? Vai subir ou cair?"):
+        st.write("No backtest, a previsão de direção do Radar **não superou o palpite bobo** "
+                 "(sempre dizer a média histórica). Por isso ela não é o destaque do painel. "
+                 "Os números abaixo são só para consulta.")
+        comparacao = pd.DataFrame({"Chance de alta nos casos parecidos %": res["alta_casos"],
+                                   "Chance de alta em todo o histórico %": res["alta_base"]}).round(1)
+        st.dataframe(comparacao)
+
+# ---------------------------------------------------------------------------
+# Aba RADAR
+# ---------------------------------------------------------------------------
+with aba_radar:
+    st.subheader(f"As {len(res['casos'])} situações mais parecidas com a de agora")
+    m = rc.trajetorias(df, res["casos"])
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    ax.plot(m.T, color="gray", alpha=0.25, lw=1)
+    ax.plot(np.median(m, axis=0), color="tab:blue", lw=2.5, label="mediana dos casos")
+    ax.axhline(0, color="black", lw=0.8)
+    ax.set_xlabel("horas depois")
+    ax.set_ylabel("variação do preço (%)")
+    ax.legend()
+    st.pyplot(fig)
+    st.caption("Cada linha cinza é uma situação do passado. Quanto mais aberto o leque, maior a incerteza.")
+
+    st.subheader("Os 10 casos mais parecidos")
+    st.dataframe(rc.tabela_casos(df, res["casos"]), hide_index=True)
+
+# ---------------------------------------------------------------------------
+# Aba PLACAR
+# ---------------------------------------------------------------------------
+with aba_placar:
+    st.subheader("O Radar acerta? Resultado do backtest")
+    if bt is None:
+        st.info(f"Para ver o placar, coloque o arquivo {symbol}_backtest.csv (gerado no Colab) na pasta dados/.")
+    else:
+        corr, grupos, direcao = rc.avaliar_backtest(bt)
+        st.caption(f"Teste walk-forward: {bt['data'].nunique()} dias, de {bt['data'].min():%d/%m/%Y} "
+                   f"até {bt['data'].max():%d/%m/%Y}. Cada previsão usou só dados anteriores ao dia.")
+
+        st.markdown("**1. O Radar mede o risco?** Correlação entre o movimento previsto e o real (maior = melhor).")
+        st.dataframe(corr)
+        st.caption("Se a coluna 'Radar' for maior que 'Só o regime' e 'Média geral', as características agregam informação.")
+
+        st.markdown("**2. Movimento real médio (%) conforme o risco que o Radar previu.**")
+        st.dataframe(grupos)
+        st.caption("Se 'risco alto' tem movimento real bem maior que 'risco baixo', o medidor funciona.")
+
+        st.markdown("**3. E a direção?** Ganho sobre o palpite bobo (negativo = pior que o palpite bobo).")
+        st.dataframe(direcao)
+        st.caption("Por isso o painel não indica 'compra' nem 'venda'.")
+
+    st.info("Placar ao vivo (registrar cada previsão do app e conferir depois) ainda não está implementado.")
+
+# ---------------------------------------------------------------------------
+# Aba COMO FUNCIONA
+# ---------------------------------------------------------------------------
+with aba_como:
+    st.markdown("""
+**Ideia:** cada hora do histórico vira uma "impressão digital" com 9 números (tendência, momentum, RSI,
+volatilidade, volume, posição nos últimos 90 dias). O Radar procura no passado os momentos mais parecidos
+com agora, no mesmo regime de mercado, e mostra o que aconteceu depois.
+
+**O que o backtest mostrou (BTC, desde 2018):**
+- Para **direção** (sobe ou cai), o Radar foi pior que o palpite bobo, porque exagera a confiança.
+- Para **risco** (tamanho do movimento), ele separou bem os dias calmos dos agitados. Por isso este é um painel de risco.
+
+**Limites:**
+- O passado não garante o futuro, e cripto muda de regime rápido.
+- Notícias e eventos inesperados não entram nos indicadores.
+- O sinal de risco pode vir em boa parte da persistência da volatilidade, que é um efeito conhecido.
+- Isto não é recomendação de investimento.
+""")
