@@ -10,7 +10,7 @@ import pandas as pd
 import requests
 
 URLS = ["https://api.binance.com", "https://data-api.binance.vision"]
-PASTA = Path(__file__).resolve().parent / "dados"
+PASTA = Path(__file__).resolve().parent / "dados"   # pasta dados ao lado deste arquivo, onde quer que ele esteja
 
 COLUNAS = ["ret_24h", "ret_7d", "dist_sma50", "dist_sma200", "rsi14",
            "atr_rel", "vol_rel", "dist_max90d", "dist_min90d"]
@@ -212,6 +212,16 @@ def nivel_risco(amp, bt, horizonte):
     g = bt[bt["horizonte"] == horizonte]["amp_radar"]
     q1, q2 = g.quantile([1 / 3, 2 / 3])
     return "baixo" if amp < q1 else ("médio" if amp < q2 else "alto")
+
+
+def nivel_volatilidade(feats, bt):
+    """Classifica a volatilidade recente (ATR) em baixa/média/alta, usando os tercis do período do backtest."""
+    datas = pd.to_datetime(bt["data"], utc=True)
+    periodo = feats.loc[(feats.index >= datas.min()) & (feats.index <= datas.max()), "atr_rel"]
+    q1, q2 = periodo.quantile([1 / 3, 2 / 3])
+    atual = float(feats["atr_rel"].iloc[-1])
+    nivel = "baixa" if atual < q1 else ("média" if atual < q2 else "alta")
+    return nivel, atual
 
 
 def avaliar_backtest(bt):

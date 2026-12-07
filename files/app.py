@@ -2,8 +2,6 @@
 Radar de Situações Parecidas - painel de risco para criptoativos.
 Rodar localmente:  streamlit run app.py
 """
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -77,6 +75,12 @@ aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", 
 # ---------------------------------------------------------------------------
 with aba_hoje:
     st.subheader("Quanto o preço costuma se mexer a partir de situações como a de agora")
+    if bt is not None:
+        nivel_vol, atr_atual = rc.nivel_volatilidade(feats, bt)
+        cor_vol = {"baixa": "green", "média": "orange", "alta": "red"}[nivel_vol]
+        st.markdown(f"**Volatilidade recente (ATR): :{cor_vol}[{nivel_vol}]** ({atr_atual * 100:.2f}% por hora)")
+        st.caption("No teste mais duro, a volatilidade recente previu o tamanho do movimento tão bem quanto o Radar "
+                   "ou melhor. O Radar acrescentou só um pouco, por isso o painel mostra os dois.")
     colunas = st.columns(3)
     for coluna, nome in zip(colunas, rc.HORIZONTES):
         amp, base = res["amp"][nome], res["amp_base"][nome]
@@ -86,7 +90,7 @@ with aba_hoje:
             if bt is not None and validado:
                 nivel = rc.nivel_risco(amp, bt, nome)
                 cor = {"baixo": "green", "médio": "orange", "alto": "red"}[nivel]
-                st.markdown(f"Risco previsto: :{cor}[**{nivel}**]")
+                st.markdown(f"Risco segundo o Radar: :{cor}[**{nivel}**]")
             else:
                 st.caption("Nível de risco indisponível (falta o arquivo de backtest ou a configuração é diferente da validada).")
 
@@ -160,10 +164,11 @@ com agora, no mesmo regime de mercado, e mostra o que aconteceu depois.
 **O que o backtest mostrou (BTC, desde 2018):**
 - Para **direção** (sobe ou cai), o Radar foi pior que o palpite bobo, porque exagera a confiança.
 - Para **risco** (tamanho do movimento), ele separou bem os dias calmos dos agitados. Por isso este é um painel de risco.
+- Num teste mais duro, a volatilidade recente (ATR) sozinha previu o tamanho do movimento tão bem ou melhor que o Radar (correlação de 0,34 contra 0,28 em 4h, 0,27 contra 0,22 em 24h e 0,16 contra 0,12 em 7 dias). O Radar acrescenta um pouco de informação nos prazos curtos e quase nada em 7 dias.
 
 **Limites:**
 - O passado não garante o futuro, e cripto muda de regime rápido.
 - Notícias e eventos inesperados não entram nos indicadores.
-- O sinal de risco pode vir em boa parte da persistência da volatilidade, que é um efeito conhecido.
+- Boa parte do sinal de risco vem da persistência da volatilidade, um efeito conhecido: períodos agitados tendem a continuar agitados.
 - Isto não é recomendação de investimento.
 """)
