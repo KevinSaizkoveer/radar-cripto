@@ -31,7 +31,7 @@ def radar(symbol, k, mesmo_regime):
 
 @st.cache_data(show_spinner=False)
 def carregar_backtest(symbol):
-    arquivo = Path("dados") / f"{symbol}_backtest.csv"
+    arquivo = rc.PASTA / f"{symbol}_backtest.csv"
     return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
 
 
