@@ -1,0 +1,258 @@
+"""
+Núcleo do Radar de Situações Parecidas (dados, características, Radar e avaliação).
+Usado pelo app.py. Não depende do Streamlit.
+"""
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import requests
+
+URLS = ["https://api.binance.com", "https://data-api.binance.vision"]
+PASTA = Path(__file__).resolve().parent / "dados"   # pasta dados ao lado deste arquivo, onde quer que ele esteja
+
+COLUNAS = ["ret_24h", "ret_7d", "dist_sma50", "dist_sma200", "rsi14",
+           "atr_rel", "vol_rel", "dist_max90d", "dist_min90d"]
+HORIZONTES = {"4h": 4, "24h": 24, "7d": 168}   # prazos analisados, em horas
+
+
+# ---------------------------------------------------------------------------
+# DADOS
+# ---------------------------------------------------------------------------
+def baixar_candles(symbol="BTCUSDT", intervalo="1h", inicio="2018-01-01"):
+    """Baixa candles da Binance, 1000 por vez, até chegar em hoje."""
+    ts = pd.Timestamp(inicio)
+    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+    inicio_ms = int(ts.timestamp() * 1000)
+    linhas, base = [], None
+
+    while True:
+        params = {"symbol": symbol, "interval": intervalo, "startTime": inicio_ms, "limit": 1000}
+        resposta = None
+        for url in ([base] if base else URLS):
+            try:
+                r = requests.get(f"{url}/api/v3/klines", params=params, timeout=20)
+                r.raise_for_status()
+                resposta, base = r.json(), url
+                break
+            except requests.RequestException:
+                continue
+        if resposta is None:
+            raise RuntimeError("Não consegui baixar os dados da Binance.")
+        if not resposta:
+            break
+        linhas.extend(resposta)
+        inicio_ms = resposta[-1][0] + 1
+        if len(resposta) < 1000:
+            break
+        time.sleep(0.2)
+
+    df = pd.DataFrame([l[:6] for l in linhas],
+                      columns=["abertura_ms", "open", "high", "low", "close", "volume"]).astype(float)
+    df.index = pd.to_datetime(df.pop("abertura_ms"), unit="ms", utc=True)
+    df.index.name = "data"
+    if intervalo == "1h":   # descarta o candle da hora atual, que ainda não fechou
+        df = df[df.index + pd.Timedelta(hours=1) <= pd.Timestamp.now(tz="UTC")]
+    return df
+
+
+def limpar(df):
+    """Remove duplicados e ordena."""
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+def carregar_ou_atualizar(symbol="BTCUSDT", intervalo="1h"):
+    """Usa o CSV salvo (se existir) e baixa só o que falta.
+    Devolve (dados, aviso). O aviso só vem preenchido se a atualização falhou."""
+    PASTA.mkdir(exist_ok=True)
+    arquivo = PASTA / f"{symbol}_{intervalo}.csv"
+    aviso = None
+
+    if arquivo.exists():
+        antigo = pd.read_csv(arquivo, index_col="data", parse_dates=True)
+        try:
+            novo = baixar_candles(symbol, intervalo, inicio=antigo.index[-1].isoformat())
+            df = limpar(pd.concat([antigo, novo]))
+        except RuntimeError:
+            df = limpar(antigo)
+            aviso = f"Não consegui atualizar os dados agora. Usando os dados salvos até {df.index[-1]:%d/%m/%Y %H:%M} UTC."
+    else:
+        df = limpar(baixar_candles(symbol, intervalo))
+
+    try:
+        df.to_csv(arquivo)
+    except OSError:
+        pass
+    return df, aviso
+
+
+def dados_demo(horas=24 * 365 * 8):
+    """Dados falsos (passeio aleatório) só para testes."""
+    rng = np.random.default_rng(42)
+    close = 10000 * np.exp(np.cumsum(rng.normal(0, 0.006, horas)))
+    abre = np.roll(close, 1)
+    abre[0] = close[0]
+    alta = np.maximum(close, abre) * (1 + rng.uniform(0, 0.004, horas))
+    baixa = np.minimum(close, abre) * (1 - rng.uniform(0, 0.004, horas))
+    idx = pd.date_range("2022-01-01", periods=horas, freq="1h", tz="UTC", name="data")
+    return pd.DataFrame({"open": abre, "high": alta, "low": baixa, "close": close,
+                         "volume": rng.lognormal(5, 0.5, horas)}, index=idx)
+
+
+# ---------------------------------------------------------------------------
+# CARACTERÍSTICAS
+# ---------------------------------------------------------------------------
+def rsi(close, n=14):
+    delta = close.diff()
+    ganho = delta.clip(lower=0).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    perda = (-delta.clip(upper=0)).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    return 100 - 100 / (1 + ganho / perda)
+
+
+def atr(df, n=14):
+    anterior = df["close"].shift(1)
+    tr = pd.concat([df["high"] - df["low"], (df["high"] - anterior).abs(),
+                    (df["low"] - anterior).abs()], axis=1).max(axis=1)
+    return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+
+
+def calcular_features(df):
+    """A 'impressão digital' de cada hora. Tudo em % para comparar épocas diferentes."""
+    c = df["close"]
+    f = pd.DataFrame(index=df.index)
+    f["ret_24h"] = c.pct_change(24)
+    f["ret_7d"] = c.pct_change(24 * 7)
+    f["dist_sma50"] = c / c.rolling(50).mean() - 1
+    f["dist_sma200"] = c / c.rolling(200).mean() - 1
+    f["rsi14"] = rsi(c)
+    f["atr_rel"] = atr(df) / c
+    f["vol_rel"] = df["volume"] / df["volume"].rolling(24 * 30).mean()
+    f["dist_max90d"] = c / c.rolling(24 * 90).max() - 1
+    f["dist_min90d"] = c / c.rolling(24 * 90).min() - 1
+    dist_longa = c / c.rolling(24 * 200).mean() - 1
+    regime = np.select([dist_longa > 0.05, dist_longa < -0.05], ["bull", "bear"], default="lateral")
+    f["regime"] = pd.Series(regime, index=df.index).where(dist_longa.notna())
+    return f.dropna()
+
+
+# ---------------------------------------------------------------------------
+# RADAR
+# ---------------------------------------------------------------------------
+def achar_casos(feats, k=50, espaco_h=24, mesmo_regime=True):
+    """Os k momentos passados mais parecidos com o último momento (do mais ao menos parecido)."""
+    atual = feats.iloc[-1]
+    hist = feats[feats.index <= feats.index[-1] - pd.Timedelta(hours=168)]
+    if mesmo_regime:
+        hist = hist[hist["regime"] == atual["regime"]]
+    media, desvio = feats[COLUNAS].mean(), feats[COLUNAS].std()
+    z = ((hist[COLUNAS] - media) / desvio).clip(-4, 4)
+    z_atual = ((atual[COLUNAS].astype(float) - media) / desvio).clip(-4, 4)
+    distancia = np.sqrt(((z - z_atual) ** 2).sum(axis=1)).sort_values()
+
+    escolhidos = []
+    for t in distancia.index:
+        if all(abs((t - e).total_seconds()) > espaco_h * 3600 for e in escolhidos):
+            escolhidos.append(t)
+            if len(escolhidos) == k:
+                break
+    return escolhidos
+
+
+def analisar(df, feats, k=50, mesmo_regime=True):
+    """Roda o Radar para o momento atual e devolve tudo que o painel precisa."""
+    casos = achar_casos(feats, k=k, mesmo_regime=mesmo_regime)
+    c, baixa = df["close"], df["low"]
+    tabela, amp, amp_base, alta_casos, alta_base = {}, {}, {}, {}, {}
+    for nome, h in HORIZONTES.items():
+        futuro = c.shift(-h) / c - 1
+        queda = baixa.rolling(h).min().shift(-h) / c - 1
+        r, q, base = futuro.loc[casos], queda.loc[casos], futuro.dropna()
+        tabela[nome] = {
+            "Cenário ruim (p10) %": r.quantile(0.10) * 100,
+            "Cenário bom (p90) %": r.quantile(0.90) * 100,
+            "Queda média no caminho %": q.mean() * 100,
+            "Pior queda no caminho %": q.min() * 100,
+        }
+        amp[nome] = r.abs().median()                 # movimento típico (em módulo) nos casos parecidos
+        amp_base[nome] = base.abs().median()         # movimento típico em todo o histórico
+        alta_casos[nome] = (r > 0).mean() * 100
+        alta_base[nome] = (base > 0).mean() * 100
+    return {"casos": casos, "regime": feats.iloc[-1]["regime"], "tabela": pd.DataFrame(tabela).round(1),
+            "amp": amp, "amp_base": amp_base, "alta_casos": alta_casos, "alta_base": alta_base}
+
+
+def trajetorias(df, casos, horas=168):
+    """Variação % do preço nas 'horas' seguintes a cada caso (matriz casos x horas)."""
+    c = df["close"]
+    m = []
+    for t in casos:
+        i = df.index.get_loc(t)
+        m.append((c.iloc[i:i + horas + 1].values / c.iloc[i] - 1) * 100)
+    return np.array([x for x in m if len(x) == horas + 1])
+
+
+def tabela_casos(df, casos, n=10):
+    """Os n casos mais parecidos e o que aconteceu depois de cada um."""
+    c, baixa = df["close"], df["low"]
+    f24, f7 = c.shift(-24) / c - 1, c.shift(-168) / c - 1
+    q7 = baixa.rolling(168).min().shift(-168) / c - 1
+    t = pd.DataFrame({"Quando": [f"{x:%d/%m/%Y %Hh}" for x in casos[:n]],
+                      "Variação em 24h %": (f24.loc[casos[:n]] * 100).round(1).values,
+                      "Variação em 7d %": (f7.loc[casos[:n]] * 100).round(1).values,
+                      "Pior queda em 7d %": (q7.loc[casos[:n]] * 100).round(1).values})
+    return t
+
+
+# ---------------------------------------------------------------------------
+# AVALIAÇÃO (usa o arquivo de backtest gerado no Colab)
+# ---------------------------------------------------------------------------
+def nivel_risco(amp, bt, horizonte):
+    """Classifica o movimento esperado em baixo/médio/alto, usando os tercis do backtest."""
+    g = bt[bt["horizonte"] == horizonte]["amp_radar"]
+    q1, q2 = g.quantile([1 / 3, 2 / 3])
+    return "baixo" if amp < q1 else ("médio" if amp < q2 else "alto")
+
+
+def nivel_volatilidade(feats, bt):
+    """Classifica a volatilidade recente (ATR) em baixa/média/alta, usando os tercis do período do backtest."""
+    datas = pd.to_datetime(bt["data"], utc=True)
+    periodo = feats.loc[(feats.index >= datas.min()) & (feats.index <= datas.max()), "atr_rel"]
+    q1, q2 = periodo.quantile([1 / 3, 2 / 3])
+    atual = float(feats["atr_rel"].iloc[-1])
+    nivel = "baixa" if atual < q1 else ("média" if atual < q2 else "alta")
+    return nivel, atual
+
+
+def avaliar_backtest(bt):
+    """Três quadros: correlação de risco, risco por grupo e ganho de direção."""
+    corr, grupos, direcao = [], {}, []
+    for nome in HORIZONTES:
+        g = bt[bt["horizonte"] == nome].copy()
+        corr.append({"Prazo": nome,
+                     "Radar": round(g.amp_radar.corr(g.amp_real, method="spearman"), 3),
+                     "Só o regime": round(g.amp_regime.corr(g.amp_real, method="spearman"), 3),
+                     "Média geral": round(g.amp_base.corr(g.amp_real, method="spearman"), 3)})
+        g["grupo"] = pd.qcut(g.amp_radar, 3, labels=["risco baixo", "risco médio", "risco alto"])
+        grupos[nome] = (g.groupby("grupo", observed=True).amp_real.mean() * 100).round(2)
+        br = ((g.p_radar - g.resultado) ** 2).mean()
+        bb = ((g.p_base - g.resultado) ** 2).mean()
+        direcao.append({"Prazo": nome, "Dias testados": len(g),
+                        "Ganho da direção sobre o palpite bobo %": round((1 - br / bb) * 100, 2)})
+    return (pd.DataFrame(corr).set_index("Prazo"), pd.DataFrame(grupos),
+            pd.DataFrame(direcao).set_index("Prazo"))
+
+
+def avaliar_ao_vivo(live):
+    """Para cada prazo: movimento real médio conforme o nível de risco previsto (Radar e ATR)."""
+    saida = {}
+    for nome in HORIZONTES:
+        real = f"amp_real_{nome}"
+        g = live.dropna(subset=[real])
+        t = pd.DataFrame(index=["baixo", "médio", "alto"])
+        for rotulo, col in [("Radar", f"nivel_radar_{nome}"), ("ATR", "nivel_atr")]:
+            grupo = g.groupby(col)[real]
+            t[f"{rotulo}: leituras"] = grupo.size().reindex(t.index).fillna(0).astype(int)
+            t[f"{rotulo}: movimento real médio %"] = (grupo.mean() * 100).reindex(t.index).round(2)
+        saida[nome] = t
+    return saida
