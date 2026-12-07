@@ -1,0 +1,28 @@
+name: Registrar leitura do Radar
+
+on:
+  schedule:
+    - cron: "5 */6 * * *"     # a cada 6 horas
+  workflow_dispatch:           # permite rodar na mão, pela aba Actions
+
+permissions:
+  contents: write
+
+jobs:
+  registrar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar bibliotecas
+        run: pip install pandas numpy requests
+      - name: Registrar leitura
+        run: python files/registrar.py
+      - name: Salvar o placar
+        run: |
+          git config user.name "radar-bot"
+          git config user.email "radar-bot@users.noreply.github.com"
+          git add files/dados/placar_ao_vivo.csv
+          git diff --cached --quiet || (git commit -m "Atualiza placar ao vivo" && git push)
