@@ -254,5 +254,5 @@ def avaliar_ao_vivo(live):
             grupo = g.groupby(col)[real]
             t[f"{rotulo}: leituras"] = grupo.size().reindex(t.index).fillna(0).astype(int)
             t[f"{rotulo}: movimento real médio %"] = (grupo.mean() * 100).reindex(t.index).round(2)
-        saida[nome] = t
+        saida[nome] = t.astype(object).where(t.notna(), "—")   # traço no lugar de vazio
     return saida

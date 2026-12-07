@@ -47,10 +47,11 @@ symbol = st.sidebar.selectbox("Ativo", ["BTCUSDT", "ETHUSDT"])
 k = st.sidebar.slider("Quantas situações parecidas usar", 20, 200, 50, step=10)
 mesmo_regime = st.sidebar.checkbox("Comparar só com o mesmo regime de mercado", value=True)
 
-validado = (symbol == "BTCUSDT" and k == 50 and mesmo_regime)
+bt = carregar_backtest(symbol)
+validado = (bt is not None and k == 50 and mesmo_regime)
 if not validado:
-    st.sidebar.warning("Esta configuração não foi validada no backtest. "
-                       "O nível de risco só aparece com BTCUSDT, 50 situações e mesmo regime.")
+    st.sidebar.warning("Esta configuração não foi validada no backtest. O nível de risco só aparece com "
+                       "50 situações, mesmo regime e um ativo que tenha arquivo de backtest.")
 
 # ---------------------------------------------------------------------------
 # Carrega tudo
@@ -62,7 +63,6 @@ except RuntimeError:
     st.stop()
 
 res = radar(symbol, k, mesmo_regime)
-bt = carregar_backtest(symbol)
 
 st.title("📡 Radar de Situações Parecidas")
 st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
@@ -138,7 +138,7 @@ with aba_radar:
 with aba_placar:
     st.subheader("O Radar acerta? Resultado do backtest")
     if bt is None:
-        st.info(f"Para ver o placar, coloque o arquivo {symbol}_backtest.csv (gerado no Colab) na pasta dados/.")
+        st.info(f"Ainda não há backtest para {symbol}. Gere o arquivo {symbol}_backtest.csv no Colab e coloque na pasta dados/.")
     else:
         corr, grupos, direcao = rc.avaliar_backtest(bt)
         st.caption(f"Teste walk-forward: {bt['data'].nunique()} dias, de {bt['data'].min():%d/%m/%Y} "
@@ -190,6 +190,8 @@ com agora, no mesmo regime de mercado, e mostra o que aconteceu depois.
 - Para **direção** (sobe ou cai), o Radar foi pior que o palpite bobo, porque exagera a confiança.
 - Para **risco** (tamanho do movimento), ele separou bem os dias calmos dos agitados. Por isso este é um painel de risco.
 - Num teste mais duro, a volatilidade recente (ATR) sozinha previu o tamanho do movimento tão bem ou melhor que o Radar (correlação de 0,34 contra 0,28 em 4h, 0,27 contra 0,22 em 24h e 0,16 contra 0,12 em 7 dias). O Radar acrescenta um pouco de informação nos prazos curtos e quase nada em 7 dias.
+
+Os números acima são do BTC. Para outro ativo, veja a aba Placar (cada ativo tem o seu backtest).
 
 **Limites:**
 - O passado não garante o futuro, e cripto muda de regime rápido.
