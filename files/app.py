@@ -33,6 +33,12 @@ def carregar_backtest(symbol):
     return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def carregar_ao_vivo():
+    arquivo = rc.PASTA / "placar_ao_vivo.csv"
+    return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
+
+
 # ---------------------------------------------------------------------------
 # Barra lateral
 # ---------------------------------------------------------------------------
@@ -150,7 +156,26 @@ with aba_placar:
         st.dataframe(direcao)
         st.caption("Por isso o painel não indica 'compra' nem 'venda'.")
 
-    st.info("Placar ao vivo (registrar cada previsão do app e conferir depois) ainda não está implementado.")
+    st.divider()
+    st.subheader("Placar ao vivo")
+    live = carregar_ao_vivo() if symbol == "BTCUSDT" else None
+    if live is None or live.empty:
+        st.info("Ainda não há leituras registradas. O robô automático salva uma leitura a cada 6 horas "
+                "e, quando o prazo vence, confere o que aconteceu de verdade.")
+    else:
+        conferidas = {nome: int(live[f"amp_real_{nome}"].notna().sum()) for nome in rc.HORIZONTES}
+        st.caption(f"{len(live)} leituras registradas, de {live['data'].min():%d/%m/%Y %H:%M} até "
+                   f"{live['data'].max():%d/%m/%Y %H:%M} UTC. "
+                   f"Já conferidas: {conferidas['4h']} (4h), {conferidas['24h']} (24h), {conferidas['7d']} (7d).")
+        st.markdown("Movimento real médio (%) conforme o nível de risco previsto no momento da leitura. "
+                    "Se o risco funciona, 'alto' deve ficar acima de 'baixo'.")
+        for nome, tabela in rc.avaliar_ao_vivo(live).items():
+            st.markdown(f"**Prazo de {nome}**")
+            st.dataframe(tabela)
+        st.caption("Com poucas leituras, os números oscilam muito. Só vale como evidência com 100 ou mais "
+                   "leituras conferidas por prazo (e as de 7 dias demoram mais para amadurecer).")
+        with st.expander("Ver as últimas leituras"):
+            st.dataframe(live.tail(20).iloc[::-1], hide_index=True)
 
 # ---------------------------------------------------------------------------
 # Aba COMO FUNCIONA

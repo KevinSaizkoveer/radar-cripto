@@ -241,3 +241,18 @@ def avaliar_backtest(bt):
                         "Ganho da direção sobre o palpite bobo %": round((1 - br / bb) * 100, 2)})
     return (pd.DataFrame(corr).set_index("Prazo"), pd.DataFrame(grupos),
             pd.DataFrame(direcao).set_index("Prazo"))
+
+
+def avaliar_ao_vivo(live):
+    """Para cada prazo: movimento real médio conforme o nível de risco previsto (Radar e ATR)."""
+    saida = {}
+    for nome in HORIZONTES:
+        real = f"amp_real_{nome}"
+        g = live.dropna(subset=[real])
+        t = pd.DataFrame(index=["baixo", "médio", "alto"])
+        for rotulo, col in [("Radar", f"nivel_radar_{nome}"), ("ATR", "nivel_atr")]:
+            grupo = g.groupby(col)[real]
+            t[f"{rotulo}: leituras"] = grupo.size().reindex(t.index).fillna(0).astype(int)
+            t[f"{rotulo}: movimento real médio %"] = (grupo.mean() * 100).reindex(t.index).round(2)
+        saida[nome] = t
+    return saida
