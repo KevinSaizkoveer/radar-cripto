@@ -180,6 +180,8 @@ with aba_placar:
         st.dataframe(parc_atr)
         st.caption("Se 'Radar além do ATR' for perto de zero, o Radar não acrescenta nada à volatilidade recente. "
                    "Se 'ATR além do Radar' for bem maior, a medida simples carrega a maior parte do sinal.")
+        st.caption("'Radar+ATR' combina os dois por ranking (teste exploratório): se for maior que as duas colunas "
+                   "separadas, juntar os dois ajuda.")
 
     st.divider()
     st.subheader("Placar ao vivo")
@@ -202,7 +204,14 @@ with aba_placar:
         st.caption("Com poucas leituras, os números oscilam muito. Só vale como evidência com 100 ou mais "
                    "leituras conferidas por prazo (e as de 7 dias demoram mais para amadurecer).")
         with st.expander("Ver as últimas leituras"):
-            st.dataframe(live.tail(20).iloc[::-1], hide_index=True)
+            recentes = live.tail(20).iloc[::-1].copy()
+            for col in recentes.columns:
+                if col.startswith("amp_") or col == "atr_rel":
+                    recentes[col] = (recentes[col] * 100).round(2)      # em % para ficar legível
+            recentes = recentes.astype(object).where(recentes.notna(), "—")
+            st.dataframe(recentes, hide_index=True)
+            st.caption("Colunas amp_* e atr_rel em %. 'amp_radar' é o movimento previsto; 'amp_real' é o que aconteceu "
+                       "(— enquanto o prazo não venceu).")
 
 # ---------------------------------------------------------------------------
 # Aba COMO FUNCIONA

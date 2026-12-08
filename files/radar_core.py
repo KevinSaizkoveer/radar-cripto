@@ -265,11 +265,13 @@ def comparar_com_atr(bt, df, feats):
     corr, parc = [], []
     for nome in HORIZONTES:
         g = b[b["horizonte"] == nome]
+        combinado = g.amp_radar.rank() + g["ATR"].rank()   # soma dos rankings: risco do Radar + volatilidade recente
         corr.append({"Prazo": nome,
                      "Radar": round(g.amp_radar.corr(g.amp_real, method="spearman"), 3),
                      "ATR": round(g["ATR"].corr(g.amp_real, method="spearman"), 3),
                      "vol 24h": round(g["vol 24h"].corr(g.amp_real, method="spearman"), 3),
-                     "vol 7d": round(g["vol 7d"].corr(g.amp_real, method="spearman"), 3)})
+                     "vol 7d": round(g["vol 7d"].corr(g.amp_real, method="spearman"), 3),
+                     "Radar+ATR": round(combinado.corr(g.amp_real, method="spearman"), 3)})
         parc.append({"Prazo": nome,
                      "Radar além do ATR": round(parcial(g.amp_radar, g.amp_real, g["ATR"]), 3),
                      "ATR além do Radar": round(parcial(g["ATR"], g.amp_real, g.amp_radar), 3)})
