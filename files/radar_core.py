@@ -243,6 +243,39 @@ def avaliar_backtest(bt):
             pd.DataFrame(direcao).set_index("Prazo"))
 
 
+def parcial(x, y, z):
+    """Correlação (por ranking) entre x e y, DESCONTANDO o que z já explica."""
+    rx, ry, rz = x.rank().values, y.rank().values, z.rank().values
+    ex = rx - np.polyval(np.polyfit(rz, rx, 1), rz)
+    ey = ry - np.polyval(np.polyfit(rz, ry, 1), rz)
+    return float(np.corrcoef(ex, ey)[0, 1])
+
+
+def comparar_com_atr(bt, df, feats):
+    """Teste mais duro: o Radar ganha de medidas simples de volatilidade recente?
+    Os concorrentes usam só o que já se sabia no dia de cada teste."""
+    idx = pd.DatetimeIndex(pd.to_datetime(bt["data"], utc=True))
+    ret = df["close"].pct_change()
+    bench = pd.DataFrame({"ATR": feats["atr_rel"], "vol 24h": ret.rolling(24).std(),
+                          "vol 7d": ret.rolling(168).std()}).reindex(idx)
+    b = bt.copy()
+    for col in bench:
+        b[col] = bench[col].values
+    b = b.dropna(subset=list(bench.columns))
+    corr, parc = [], []
+    for nome in HORIZONTES:
+        g = b[b["horizonte"] == nome]
+        corr.append({"Prazo": nome,
+                     "Radar": round(g.amp_radar.corr(g.amp_real, method="spearman"), 3),
+                     "ATR": round(g["ATR"].corr(g.amp_real, method="spearman"), 3),
+                     "vol 24h": round(g["vol 24h"].corr(g.amp_real, method="spearman"), 3),
+                     "vol 7d": round(g["vol 7d"].corr(g.amp_real, method="spearman"), 3)})
+        parc.append({"Prazo": nome,
+                     "Radar além do ATR": round(parcial(g.amp_radar, g.amp_real, g["ATR"]), 3),
+                     "ATR além do Radar": round(parcial(g["ATR"], g.amp_real, g.amp_radar), 3)})
+    return pd.DataFrame(corr).set_index("Prazo"), pd.DataFrame(parc).set_index("Prazo")
+
+
 def avaliar_ao_vivo(live):
     """Para cada prazo: movimento real médio conforme o nível de risco previsto (Radar e ATR)."""
     saida = {}

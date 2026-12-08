@@ -33,6 +33,12 @@ def carregar_backtest(symbol):
     return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def teste_atr(symbol):
+    df, feats, _ = dados_e_features(symbol)
+    return rc.comparar_com_atr(carregar_backtest(symbol), df, feats)
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def carregar_ao_vivo():
     arquivo = rc.PASTA / "placar_ao_vivo.csv"
@@ -85,8 +91,18 @@ with aba_hoje:
         nivel_vol, atr_atual = rc.nivel_volatilidade(feats, bt)
         cor_vol = {"baixa": "green", "média": "orange", "alta": "red"}[nivel_vol]
         st.markdown(f"**Volatilidade recente (ATR): :{cor_vol}[{nivel_vol}]** ({atr_atual * 100:.2f}% por hora)")
-        st.caption("No teste mais duro, a volatilidade recente previu o tamanho do movimento tão bem quanto o Radar "
-                   "ou melhor. O Radar acrescentou só um pouco, por isso o painel mostra os dois.")
+        corr_atr, _ = teste_atr(symbol)
+        atr_melhor = int((corr_atr["ATR"] >= corr_atr["Radar"]).sum())
+        if atr_melhor == 3:
+            texto = ("No teste mais duro (neste ativo), a volatilidade recente previu o tamanho do movimento tão bem "
+                     "quanto o Radar ou melhor nos 3 prazos. O Radar acrescenta só um pouco, por isso o painel mostra os dois.")
+        elif atr_melhor == 0:
+            texto = ("No teste mais duro (neste ativo), o Radar previu o tamanho do movimento melhor que a volatilidade "
+                     "recente nos 3 prazos.")
+        else:
+            texto = (f"No teste mais duro (neste ativo), a volatilidade recente foi melhor que o Radar em {atr_melhor} "
+                     "dos 3 prazos. Veja os detalhes na aba Placar.")
+        st.caption(texto)
     colunas = st.columns(3)
     for coluna, nome in zip(colunas, rc.HORIZONTES):
         amp, base = res["amp"][nome], res["amp_base"][nome]
@@ -156,10 +172,21 @@ with aba_placar:
         st.dataframe(direcao)
         st.caption("Por isso o painel não indica 'compra' nem 'venda'.")
 
+        corr_atr, parc_atr = teste_atr(symbol)
+        st.markdown("**4. Teste mais duro:** o Radar ganha de medidas simples de volatilidade recente? "
+                    "Correlação com o movimento real (maior = melhor).")
+        st.dataframe(corr_atr)
+        st.markdown("O que cada um acrescenta ao outro (correlação parcial):")
+        st.dataframe(parc_atr)
+        st.caption("Se 'Radar além do ATR' for perto de zero, o Radar não acrescenta nada à volatilidade recente. "
+                   "Se 'ATR além do Radar' for bem maior, a medida simples carrega a maior parte do sinal.")
+
     st.divider()
     st.subheader("Placar ao vivo")
     live = carregar_ao_vivo() if symbol == "BTCUSDT" else None
-    if live is None or live.empty:
+    if symbol != "BTCUSDT":
+        st.info("O placar ao vivo está ativo só para o BTCUSDT por enquanto.")
+    elif live is None or live.empty:
         st.info("Ainda não há leituras registradas. O robô automático salva uma leitura a cada 6 horas "
                 "e, quando o prazo vence, confere o que aconteceu de verdade.")
     else:
