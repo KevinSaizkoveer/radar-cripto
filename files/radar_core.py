@@ -214,7 +214,7 @@ def nivel_risco(amp, bt, horizonte):
     return "baixo" if amp < q1 else ("médio" if amp < q2 else "alto")
 
 
-def _cortes_atr(bt, feats):
+def cortes_atr(bt, feats):
     """Faixas (tercis) de volatilidade recente, definidas pelos dias testados no backtest."""
     datas = pd.DatetimeIndex(pd.to_datetime(bt["data"].drop_duplicates(), utc=True))
     atr_testes = feats["atr_rel"].reindex(datas).dropna()
@@ -223,7 +223,7 @@ def _cortes_atr(bt, feats):
 
 def nivel_volatilidade(feats, bt):
     """Classifica a volatilidade recente (ATR) em baixa/média/alta."""
-    q1, q2 = _cortes_atr(bt, feats)
+    q1, q2 = cortes_atr(bt, feats)
     atual = float(feats["atr_rel"].iloc[-1])
     nivel = "baixa" if atual < q1 else ("média" if atual < q2 else "alta")
     return nivel, atual
@@ -231,7 +231,7 @@ def nivel_volatilidade(feats, bt):
 
 def movimento_por_volatilidade(bt, feats):
     """Movimento real médio (%, em módulo) em cada prazo, conforme o nível de volatilidade no dia do teste."""
-    q1, q2 = _cortes_atr(bt, feats)
+    q1, q2 = cortes_atr(bt, feats)
     idx = pd.DatetimeIndex(pd.to_datetime(bt["data"], utc=True))
     b = bt.copy()
     b["ATR"] = feats["atr_rel"].reindex(idx).values

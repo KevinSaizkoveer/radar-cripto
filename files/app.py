@@ -9,7 +9,7 @@ import streamlit as st
 
 import radar_core as rc
 
-st.set_page_config(page_title="Radar de Situações Parecidas", page_icon="📡", layout="wide")
+st.set_page_config(page_title="Radar de Situações Parecidas", page_icon="📡", layout="wide", initial_sidebar_state="collapsed")
 
 
 # ---------------------------------------------------------------------------
@@ -45,11 +45,35 @@ def carregar_ao_vivo():
     return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
 
 
+def grafico_preco_vol(df, feats, bt, dias):
+    """Preço (em cima) e volatilidade recente com as faixas baixa/média/alta (embaixo)."""
+    inicio = feats.index[-1] - pd.Timedelta(days=dias)
+    preco = df["close"][df.index >= inicio]
+    atr = feats["atr_rel"][feats.index >= inicio] * 100
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 5.5), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+    ax1.plot(preco.index, preco.values, color="tab:blue", lw=1.5)
+    ax1.set_ylabel("preço (US$)")
+    ax2.plot(atr.index, atr.values, color="black", lw=1)
+    if bt is not None:
+        q1, q2 = [q * 100 for q in rc.cortes_atr(bt, feats)]
+        topo = max(float(atr.max()), q2 * 1.5)
+        ax2.axhspan(0, q1, color="green", alpha=0.15)
+        ax2.axhspan(q1, q2, color="orange", alpha=0.15)
+        ax2.axhspan(q2, topo * 1.05, color="red", alpha=0.15)
+        ax2.set_ylim(0, topo * 1.05)
+    ax2.set_ylabel("volatilidade (% por hora)")
+    fig.tight_layout()
+    return fig
+
+
 # ---------------------------------------------------------------------------
 # Barra lateral
 # ---------------------------------------------------------------------------
-st.sidebar.header("Configuração")
-symbol = st.sidebar.selectbox("Ativo", ["BTCUSDT", "ETHUSDT"])
+st.title("📡 Radar de Situações Parecidas")
+st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
+symbol = st.radio("Ativo", ["BTCUSDT", "ETHUSDT"], horizontal=True)
+
+st.sidebar.header("Configuração avançada")
 k = st.sidebar.slider("Quantas situações parecidas usar", 20, 200, 50, step=10)
 mesmo_regime = st.sidebar.checkbox("Comparar só com o mesmo regime de mercado", value=True)
 
@@ -70,15 +94,19 @@ except RuntimeError:
 
 res = radar(symbol, k, mesmo_regime)
 
-st.title("📡 Radar de Situações Parecidas")
-st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
+nivel_vol, atr_atual = rc.nivel_volatilidade(feats, bt) if bt is not None else (None, None)
+
 if aviso:
     st.warning(aviso)
 
 c1, c2, c3 = st.columns(3)
 c1.metric(symbol, f"US$ {df['close'].iloc[-1]:,.2f}")
 c2.metric("Regime de mercado", {"bull": "Alta", "bear": "Baixa", "lateral": "Lateral"}[res["regime"]])
-c3.metric("Dados até", f"{df.index[-1]:%d/%m %H:%M} UTC")
+if nivel_vol:
+    c3.metric("Volatilidade recente", nivel_vol.capitalize())
+else:
+    c3.metric("Dados até", f"{df.index[-1]:%d/%m %H:%M} UTC")
+st.caption(f"Dados até {df.index[-1]:%d/%m/%Y %H:%M} UTC, atualizados a cada hora.")
 
 aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Como funciona"])
 
@@ -86,19 +114,21 @@ aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", 
 # Aba HOJE
 # ---------------------------------------------------------------------------
 with aba_hoje:
-    st.subheader("Risco agora: volatilidade recente")
+    st.subheader("Risco agora")
     if bt is not None:
-        nivel_vol, atr_atual = rc.nivel_volatilidade(feats, bt)
-        cor_vol = {"baixa": "green", "média": "orange", "alta": "red"}[nivel_vol]
-        st.markdown(f"**Volatilidade recente (ATR): :{cor_vol}[{nivel_vol}]** ({atr_atual * 100:.2f}% por hora)")
         por_vol = rc.movimento_por_volatilidade(bt, feats)
         linha = por_vol.loc[nivel_vol]
-        st.markdown(f"Nos dias do backtest em que a volatilidade estava **{nivel_vol}**, o movimento real médio foi de "
-                    f"**{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e **{linha['7d']:.1f}%** em 7 dias.")
+        banner = {"baixa": st.success, "média": st.warning, "alta": st.error}[nivel_vol]
+        banner(f"**Volatilidade {nivel_vol.upper()}** ({atr_atual * 100:.2f}% por hora). Em dias assim, o preço costumou "
+               f"se mexer cerca de **{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e "
+               f"**{linha['7d']:.1f}%** em 7 dias (média do backtest).")
         with st.expander("Ver todos os níveis"):
             st.dataframe(por_vol)
             st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "
                        "As faixas baixa, média e alta dividem os dias testados em três grupos iguais.")
+        dias = st.radio("Período do gráfico", [30, 90, 180], index=1, horizontal=True, format_func=lambda d: f"{d} dias")
+        st.pyplot(grafico_preco_vol(df, feats, bt, dias))
+        st.caption("Embaixo, a linha preta é a volatilidade recente. Faixas: verde = baixa, laranja = média, vermelha = alta.")
     else:
         st.info("Este ativo ainda não tem backtest, então o nível de risco não está disponível.")
 
@@ -130,7 +160,8 @@ with aba_hoje:
                 st.caption("Nível de risco do Radar indisponível (falta o backtest ou a configuração é diferente da validada).")
 
     st.subheader("Cenários nos casos parecidos")
-    st.dataframe(res["tabela"])
+    cenarios = res["tabela"].rename(index=lambda s: s.replace(" %", ""))
+    st.dataframe(cenarios.apply(lambda col: col.map(lambda v: f"{v:.1f}%")))
     st.caption("Cenário ruim e bom: 10% dos casos terminaram pior (ou melhor) que esse valor. "
                "Queda no caminho: o pior ponto atingido antes do fim do prazo.")
 
@@ -248,3 +279,17 @@ Os números acima são do BTC. Para outro ativo, veja a aba Placar (cada ativo t
 - Boa parte do sinal de risco vem da persistência da volatilidade, um efeito conhecido: períodos agitados tendem a continuar agitados.
 - Isto não é recomendação de investimento.
 """)
+
+    with st.expander("Glossário"):
+        st.markdown("""
+- **Volatilidade recente (ATR):** o tamanho médio das variações do preço nas últimas horas.
+- **Regime de mercado:** alta, baixa ou lateral, conforme o preço esteja acima, abaixo ou perto da média de 200 dias.
+- **p10 e p90:** em 10% dos casos parecidos o resultado foi pior (p10) ou melhor (p90) que esse valor.
+- **Queda no caminho:** o pior ponto atingido antes do fim do prazo.
+- **Backtest walk-forward:** teste que usa só dados anteriores a cada dia, sem olhar o futuro.
+- **Palpite bobo:** sempre dizer a média histórica. É o adversário que o Radar precisa vencer.
+""")
+
+st.divider()
+st.caption("Dados: Binance (candles de 1 hora). Resultado passado não garante resultado futuro. "
+           "Isto não é recomendação de investimento.")
