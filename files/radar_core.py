@@ -308,3 +308,62 @@ def avaliar_ao_vivo(live):
             t[f"{rotulo}: movimento real médio %"] = (grupo.mean() * 100).reindex(t.index).round(2)
         saida[nome] = t.astype(object).where(t.notna(), "—")   # traço no lugar de vazio
     return saida
+
+
+# ---------------------------------------------------------------------------
+# BUSCADOR DE ATIVOS E VALIDAÇÃO RÁPIDA (para qualquer criptoativo)
+# ---------------------------------------------------------------------------
+PRIORIDADE = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "AVAX", "LINK", "DOT", "LTC", "TRX"]
+IGNORAR = {"USDC", "FDUSD", "TUSD", "USDP", "BUSD", "DAI", "AEUR", "USD1", "EURI", "USDE", "XUSD", "UST"}
+MIN_HORAS = 24 * 365          # histórico mínimo (já com as características prontas) para usar o app
+
+
+def listar_ativos():
+    """Ativos negociados contra USDT na Binance. Devolve {sigla: símbolo}, com os mais conhecidos primeiro."""
+    dados = None
+    for url in URLS:
+        try:
+            r = requests.get(f"{url}/api/v3/ticker/price", timeout=30)
+            r.raise_for_status()
+            dados = r.json()
+            break
+        except (requests.RequestException, ValueError):
+            continue
+    if not dados:
+        return {a: a + "USDT" for a in PRIORIDADE}
+    ativos = {}
+    for item in dados:
+        s = item.get("symbol", "")
+        if s.endswith("USDT") and len(s) > 4:
+            base = s[:-4]
+            if base not in IGNORAR and base.isalnum():
+                ativos[base] = s
+    ordem = [a for a in PRIORIDADE if a in ativos] + sorted(a for a in ativos if a not in PRIORIDADE)
+    return {a: ativos[a] for a in ordem}
+
+
+def validacao_rapida(df, feats):
+    """Teste rápido para qualquer ativo, só com a volatilidade recente (ATR):
+    ela separa os dias calmos dos agitados? Usa uma leitura por dia (mesma hora)."""
+    atr = feats["atr_rel"]
+    c = df["close"]
+    amostra = atr.index[::24]
+    q1, q2 = atr.loc[amostra].quantile([1 / 3, 2 / 3])
+    nivel = pd.Series(np.where(atr.loc[amostra] < q1, "baixa", np.where(atr.loc[amostra] < q2, "média", "alta")),
+                      index=amostra)
+    tabela, linhas = {}, []
+    for nome, h in HORIZONTES.items():
+        real = (c.shift(-h) / c - 1).abs().reindex(amostra)
+        ok = real.notna()
+        corr = atr.loc[amostra][ok].corr(real[ok], method="spearman")
+        tabela[nome] = real[ok].groupby(nivel[ok]).mean() * 100
+        if corr >= 0.15:
+            leitura = "separa bem"
+        elif corr >= 0.05:
+            leitura = "separa pouco"
+        else:
+            leitura = "não separa"
+        linhas.append({"Prazo": nome, "Correlação (ATR x movimento real)": round(float(corr), 3),
+                       "Dias testados": int(ok.sum()), "Leitura": leitura})
+    por_vol = pd.DataFrame(tabela).reindex(["baixa", "média", "alta"])[list(HORIZONTES)].round(2)
+    return por_vol, pd.DataFrame(linhas).set_index("Prazo"), (float(q1), float(q2))

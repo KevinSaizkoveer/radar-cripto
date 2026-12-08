@@ -15,13 +15,18 @@ st.set_page_config(page_title="Radar de Situações Parecidas", page_icon="📡"
 # ---------------------------------------------------------------------------
 # Dados (com cache de 1 hora, para não baixar a cada clique)
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=3600, show_spinner="Atualizando os dados do mercado...")
+@st.cache_data(ttl=86400, show_spinner="Buscando a lista de ativos...")
+def lista_ativos():
+    return rc.listar_ativos()
+
+
+@st.cache_data(ttl=3600, max_entries=6, show_spinner="Carregando os dados do ativo (na primeira vez pode levar até 1 minuto)...")
 def dados_e_features(symbol):
     df, aviso = rc.carregar_ou_atualizar(symbol)
     return df, rc.calcular_features(df), aviso
 
 
-@st.cache_data(ttl=3600, show_spinner="Procurando situações parecidas...")
+@st.cache_data(ttl=3600, max_entries=6, show_spinner="Procurando situações parecidas...")
 def radar(symbol, k, mesmo_regime):
     df, feats, _ = dados_e_features(symbol)
     return rc.analisar(df, feats, k=k, mesmo_regime=mesmo_regime)
@@ -31,6 +36,12 @@ def radar(symbol, k, mesmo_regime):
 def carregar_backtest(symbol):
     arquivo = rc.PASTA / f"{symbol}_backtest.csv"
     return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
+
+
+@st.cache_data(ttl=3600, max_entries=6, show_spinner=False)
+def rapida(symbol):
+    df, feats, _ = dados_e_features(symbol)
+    return rc.validacao_rapida(df, feats)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -45,7 +56,7 @@ def carregar_ao_vivo():
     return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
 
 
-def grafico_preco_vol(df, feats, bt, dias):
+def grafico_preco_vol(df, feats, cortes, dias):
     """Preço (em cima) e volatilidade recente com as faixas baixa/média/alta (embaixo)."""
     inicio = feats.index[-1] - pd.Timedelta(days=dias)
     preco = df["close"][df.index >= inicio]
@@ -54,8 +65,8 @@ def grafico_preco_vol(df, feats, bt, dias):
     ax1.plot(preco.index, preco.values, color="tab:blue", lw=1.5)
     ax1.set_ylabel("preço (US$)")
     ax2.plot(atr.index, atr.values, color="black", lw=1)
-    if bt is not None:
-        q1, q2 = [q * 100 for q in rc.cortes_atr(bt, feats)]
+    if cortes is not None:
+        q1, q2 = [q * 100 for q in cortes]
         topo = max(float(atr.max()), q2 * 1.5)
         ax2.axhspan(0, q1, color="green", alpha=0.15)
         ax2.axhspan(q1, q2, color="orange", alpha=0.15)
@@ -71,7 +82,11 @@ def grafico_preco_vol(df, feats, bt, dias):
 # ---------------------------------------------------------------------------
 st.title("📡 Radar de Situações Parecidas")
 st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
-symbol = st.radio("Ativo", ["BTCUSDT", "ETHUSDT"], horizontal=True)
+ativos = lista_ativos()
+sigla = st.selectbox("Ativo (digite para buscar)", list(ativos), index=0)
+symbol = ativos[sigla]
+st.caption("Todos os criptoativos negociados contra USDT na Binance. O backtest completo existe só para BTC e ETH; "
+           "para os demais o painel usa uma validação rápida da volatilidade.")
 
 st.sidebar.header("Configuração avançada")
 k = st.sidebar.slider("Quantas situações parecidas usar", 20, 200, 50, step=10)
@@ -92,20 +107,31 @@ except RuntimeError:
     st.error("Não consegui baixar os dados agora e não há dados salvos. Tente de novo em alguns minutos.")
     st.stop()
 
+if len(feats) < rc.MIN_HORAS:
+    st.warning(f"{sigla} tem pouco histórico na Binance (o app precisa de cerca de 1,5 ano). "
+               "Tente um ativo mais antigo.")
+    st.stop()
+
 res = radar(symbol, k, mesmo_regime)
 
-nivel_vol, atr_atual = rc.nivel_volatilidade(feats, bt) if bt is not None else (None, None)
+atr_atual = float(feats["atr_rel"].iloc[-1])
+if bt is not None:
+    nivel_vol, _ = rc.nivel_volatilidade(feats, bt)
+    por_vol = rc.movimento_por_volatilidade(bt, feats)
+    cortes = rc.cortes_atr(bt, feats)
+    fonte = "média do backtest"
+else:
+    por_vol, tabela_rapida, cortes = rapida(symbol)
+    nivel_vol = "baixa" if atr_atual < cortes[0] else ("média" if atr_atual < cortes[1] else "alta")
+    fonte = "média da história deste ativo"
 
 if aviso:
     st.warning(aviso)
 
 c1, c2, c3 = st.columns(3)
-c1.metric(symbol, f"US$ {df['close'].iloc[-1]:,.2f}")
+c1.metric(symbol, f"US$ {df['close'].iloc[-1]:,.4g}" if df["close"].iloc[-1] < 1 else f"US$ {df['close'].iloc[-1]:,.2f}")
 c2.metric("Regime de mercado", {"bull": "Alta", "bear": "Baixa", "lateral": "Lateral"}[res["regime"]])
-if nivel_vol:
-    c3.metric("Volatilidade recente", nivel_vol.capitalize())
-else:
-    c3.metric("Dados até", f"{df.index[-1]:%d/%m %H:%M} UTC")
+c3.metric("Volatilidade recente", nivel_vol.capitalize())
 st.caption(f"Dados até {df.index[-1]:%d/%m/%Y %H:%M} UTC, atualizados a cada hora.")
 
 aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Como funciona"])
@@ -115,22 +141,21 @@ aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", 
 # ---------------------------------------------------------------------------
 with aba_hoje:
     st.subheader("Risco agora")
-    if bt is not None:
-        por_vol = rc.movimento_por_volatilidade(bt, feats)
-        linha = por_vol.loc[nivel_vol]
-        banner = {"baixa": st.success, "média": st.warning, "alta": st.error}[nivel_vol]
-        banner(f"**Volatilidade {nivel_vol.upper()}** ({atr_atual * 100:.2f}% por hora). Em dias assim, o preço costumou "
-               f"se mexer cerca de **{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e "
-               f"**{linha['7d']:.1f}%** em 7 dias (média do backtest).")
-        with st.expander("Ver todos os níveis"):
-            st.dataframe(por_vol)
-            st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "
-                       "As faixas baixa, média e alta dividem os dias testados em três grupos iguais.")
-        dias = st.radio("Período do gráfico", [30, 90, 180], index=1, horizontal=True, format_func=lambda d: f"{d} dias")
-        st.pyplot(grafico_preco_vol(df, feats, bt, dias))
-        st.caption("Embaixo, a linha preta é a volatilidade recente. Faixas: verde = baixa, laranja = média, vermelha = alta.")
-    else:
-        st.info("Este ativo ainda não tem backtest, então o nível de risco não está disponível.")
+    linha = por_vol.loc[nivel_vol]
+    banner = {"baixa": st.success, "média": st.warning, "alta": st.error}[nivel_vol]
+    banner(f"**Volatilidade {nivel_vol.upper()}** ({atr_atual * 100:.2f}% por hora). Em dias assim, o preço costumou "
+           f"se mexer cerca de **{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e "
+           f"**{linha['7d']:.1f}%** em 7 dias ({fonte}).")
+    with st.expander("Ver todos os níveis"):
+        st.dataframe(por_vol)
+        st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "
+                   "As faixas baixa, média e alta dividem os dias testados em três grupos iguais.")
+    dias = st.radio("Período do gráfico", [30, 90, 180], index=1, horizontal=True, format_func=lambda d: f"{d} dias")
+    st.pyplot(grafico_preco_vol(df, feats, cortes, dias))
+    st.caption("Embaixo, a linha preta é a volatilidade recente. Faixas: verde = baixa, laranja = média, vermelha = alta.")
+    if bt is None:
+        st.info(f"{sigla} não tem backtest completo. As faixas e os números acima vêm de uma validação rápida, "
+                "só com a volatilidade (veja a aba Placar). O Radar abaixo é só para contexto, sem nível de risco validado.")
 
     st.subheader("O que o Radar vê: movimento típico em situações parecidas")
     if bt is not None:
@@ -198,7 +223,14 @@ with aba_radar:
 with aba_placar:
     st.subheader("O Radar acerta? Resultado do backtest")
     if bt is None:
-        st.info(f"Ainda não há backtest para {symbol}. Gere o arquivo {symbol}_backtest.csv no Colab e coloque na pasta dados/.")
+        st.info(f"{sigla} não tem backtest completo (só BTC e ETH têm). Abaixo, a validação rápida: "
+                "a volatilidade recente separa os dias calmos dos agitados neste ativo?")
+        st.dataframe(tabela_rapida)
+        st.caption("Correlação alta (a partir de 0,15) significa que, quando a volatilidade está alta, o movimento real "
+                   "tende a ser maior. Regra prática, não um teste estatístico formal. Uma leitura por dia, "
+                   "com as faixas definidas pela história inteira do ativo.")
+        st.markdown("Movimento real médio (%) conforme o nível de volatilidade:")
+        st.dataframe(por_vol)
     else:
         corr, grupos, direcao = rc.avaliar_backtest(bt)
         st.caption(f"Teste walk-forward: {bt['data'].nunique()} dias, de {bt['data'].min():%d/%m/%Y} "
@@ -271,7 +303,7 @@ com agora, no mesmo regime de mercado, e mostra o que aconteceu depois.
 - Para **risco** (tamanho do movimento), ele separou bem os dias calmos dos agitados. Por isso este é um painel de risco.
 - Num teste mais duro, a volatilidade recente (ATR) sozinha previu o tamanho do movimento melhor que o Radar no BTC (4h: 0,34 contra 0,28; 24h: 0,27 contra 0,22; 7 dias: 0,16 contra 0,12) e também no ETH em 4h e 24h. Combinar os dois não ajudou no BTC. No ETH, em 7 dias, o Radar+ATR foi um pouco melhor (0,18 contra 0,14 do ATR), um indício que o BTC não confirmou. Por isso o painel destaca a volatilidade recente e mostra o Radar como complemento.
 
-Os números acima são do BTC. Para outro ativo, veja a aba Placar (cada ativo tem o seu backtest).
+Os números acima são do BTC e do ETH, que têm backtest completo. Para os demais ativos, o painel usa uma validação rápida, só com a volatilidade (veja a aba Placar).
 
 **Limites:**
 - O passado não garante o futuro, e cripto muda de regime rápido.
