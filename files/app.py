@@ -86,16 +86,29 @@ aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", 
 # Aba HOJE
 # ---------------------------------------------------------------------------
 with aba_hoje:
-    st.subheader("Quanto o preço costuma se mexer a partir de situações como a de agora")
+    st.subheader("Risco agora: volatilidade recente")
     if bt is not None:
         nivel_vol, atr_atual = rc.nivel_volatilidade(feats, bt)
         cor_vol = {"baixa": "green", "média": "orange", "alta": "red"}[nivel_vol]
         st.markdown(f"**Volatilidade recente (ATR): :{cor_vol}[{nivel_vol}]** ({atr_atual * 100:.2f}% por hora)")
+        por_vol = rc.movimento_por_volatilidade(bt, feats)
+        linha = por_vol.loc[nivel_vol]
+        st.markdown(f"Nos dias do backtest em que a volatilidade estava **{nivel_vol}**, o movimento real médio foi de "
+                    f"**{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e **{linha['7d']:.1f}%** em 7 dias.")
+        with st.expander("Ver todos os níveis"):
+            st.dataframe(por_vol)
+            st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "
+                       "As faixas baixa, média e alta dividem os dias testados em três grupos iguais.")
+    else:
+        st.info("Este ativo ainda não tem backtest, então o nível de risco não está disponível.")
+
+    st.subheader("O que o Radar vê: movimento típico em situações parecidas")
+    if bt is not None:
         corr_atr, _ = teste_atr(symbol)
         atr_melhor = int((corr_atr["ATR"] >= corr_atr["Radar"]).sum())
         if atr_melhor == 3:
             texto = ("No teste mais duro (neste ativo), a volatilidade recente previu o tamanho do movimento tão bem "
-                     "quanto o Radar ou melhor nos 3 prazos. O Radar acrescenta só um pouco, por isso o painel mostra os dois.")
+                     "quanto o Radar ou melhor nos 3 prazos. Por isso o painel destaca a volatilidade e mostra o Radar como complemento.")
         elif atr_melhor == 0:
             texto = ("No teste mais duro (neste ativo), o Radar previu o tamanho do movimento melhor que a volatilidade "
                      "recente nos 3 prazos.")
@@ -114,7 +127,7 @@ with aba_hoje:
                 cor = {"baixo": "green", "médio": "orange", "alto": "red"}[nivel]
                 st.markdown(f"Risco segundo o Radar: :{cor}[**{nivel}**]")
             else:
-                st.caption("Nível de risco indisponível (falta o arquivo de backtest ou a configuração é diferente da validada).")
+                st.caption("Nível de risco do Radar indisponível (falta o backtest ou a configuração é diferente da validada).")
 
     st.subheader("Cenários nos casos parecidos")
     st.dataframe(res["tabela"])
@@ -225,7 +238,7 @@ com agora, no mesmo regime de mercado, e mostra o que aconteceu depois.
 **O que o backtest mostrou (BTC, desde 2018):**
 - Para **direção** (sobe ou cai), o Radar foi pior que o palpite bobo, porque exagera a confiança.
 - Para **risco** (tamanho do movimento), ele separou bem os dias calmos dos agitados. Por isso este é um painel de risco.
-- Num teste mais duro, a volatilidade recente (ATR) sozinha previu o tamanho do movimento tão bem ou melhor que o Radar (correlação de 0,34 contra 0,28 em 4h, 0,27 contra 0,22 em 24h e 0,16 contra 0,12 em 7 dias). O Radar acrescenta um pouco de informação nos prazos curtos e quase nada em 7 dias.
+- Num teste mais duro, a volatilidade recente (ATR) sozinha previu o tamanho do movimento melhor que o Radar no BTC (4h: 0,34 contra 0,28; 24h: 0,27 contra 0,22; 7 dias: 0,16 contra 0,12) e também no ETH em 4h e 24h. Combinar os dois não ajudou no BTC. No ETH, em 7 dias, o Radar+ATR foi um pouco melhor (0,18 contra 0,14 do ATR), um indício que o BTC não confirmou. Por isso o painel destaca a volatilidade recente e mostra o Radar como complemento.
 
 Os números acima são do BTC. Para outro ativo, veja a aba Placar (cada ativo tem o seu backtest).
 
