@@ -56,9 +56,15 @@ def varredura_cache(n):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def carregar_ao_vivo():
+def carregar_ao_vivo(symbol):
     arquivo = rc.PASTA / "placar_ao_vivo.csv"
-    return pd.read_csv(arquivo, parse_dates=["data"]) if arquivo.exists() else None
+    if not arquivo.exists():
+        return None
+    live = pd.read_csv(arquivo, parse_dates=["data"])
+    if "symbol" not in live.columns:          # arquivo antigo: só BTC
+        live["symbol"] = "BTCUSDT"
+    live["symbol"] = live["symbol"].fillna("BTCUSDT")
+    return live[live["symbol"] == symbol].drop(columns="symbol").reset_index(drop=True)
 
 
 def grafico_preco_vol(df, feats, cortes, dias):
@@ -266,9 +272,9 @@ with aba_placar:
 
     st.divider()
     st.subheader("Placar ao vivo")
-    live = carregar_ao_vivo() if symbol == "BTCUSDT" else None
-    if symbol != "BTCUSDT":
-        st.info("O placar ao vivo está ativo só para o BTCUSDT por enquanto.")
+    live = carregar_ao_vivo(symbol) if symbol in ("BTCUSDT", "ETHUSDT") else None
+    if symbol not in ("BTCUSDT", "ETHUSDT"):
+        st.info("O placar ao vivo está ativo só para BTC e ETH por enquanto.")
     elif live is None or live.empty:
         st.info("Ainda não há leituras registradas. O robô automático salva uma leitura a cada 6 horas "
                 "e, quando o prazo vence, confere o que aconteceu de verdade.")
