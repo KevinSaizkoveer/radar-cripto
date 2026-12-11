@@ -50,6 +50,17 @@ def teste_atr(symbol):
     return rc.comparar_com_atr(carregar_backtest(symbol), df, feats)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def cotacao_brl():
+    return rc.cotacao_usdt_brl()
+
+
+def reais(v):
+    """Formata em reais, no padrão brasileiro (R$ 1.234,56)."""
+    texto = f"{v:,.2f}" if v >= 1 else f"{v:.4f}"
+    return "R$ " + texto.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 @st.cache_data(ttl=3600, max_entries=3, show_spinner="Varrendo o mercado (pode levar até 1 minuto)...")
 def varredura_cache(n):
     return rc.varredura(n)
@@ -141,9 +152,15 @@ if aviso:
 
 c1, c2, c3 = st.columns(3)
 c1.metric(symbol, f"US$ {df['close'].iloc[-1]:,.4g}" if df["close"].iloc[-1] < 1 else f"US$ {df['close'].iloc[-1]:,.2f}")
+taxa_brl = cotacao_brl()
+if taxa_brl:
+    c1.caption(f"≈ {reais(float(df['close'].iloc[-1]) * taxa_brl)}")
 c2.metric("Regime de mercado", {"bull": "Alta", "bear": "Baixa", "lateral": "Lateral"}[res["regime"]])
 c3.metric("Volatilidade recente", nivel_vol.capitalize())
 st.caption(f"Dados até {df.index[-1]:%d/%m/%Y %H:%M} UTC, atualizados a cada hora.")
+if st.button("🔄 Atualizar agora"):
+    st.cache_data.clear()      # esquece os dados guardados e busca tudo de novo
+    st.rerun()
 
 aba_hoje, aba_radar, aba_placar, aba_mercado, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Mercado", "Como funciona"])
 

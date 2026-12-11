@@ -439,3 +439,15 @@ def varredura(n=30, dias=365, workers=5):
         return pd.DataFrame(), falhas
     tabela = pd.DataFrame(resultados).sort_values("x o normal", ascending=False).reset_index(drop=True)
     return tabela, falhas
+
+
+def cotacao_usdt_brl():
+    """Cotação do USDT em reais (par USDTBRL da Binance), para mostrar o preço também em R$."""
+    for url in URLS:
+        try:
+            r = requests.get(f"{url}/api/v3/ticker/price", params={"symbol": "USDTBRL"}, timeout=15)
+            r.raise_for_status()
+            return float(r.json()["price"])
+        except (requests.RequestException, ValueError, KeyError):
+            continue
+    return None
