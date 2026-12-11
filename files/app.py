@@ -50,6 +50,11 @@ def teste_atr(symbol):
     return rc.comparar_com_atr(carregar_backtest(symbol), df, feats)
 
 
+@st.cache_data(ttl=3600, max_entries=3, show_spinner="Varrendo o mercado (pode levar até 1 minuto)...")
+def varredura_cache(n):
+    return rc.varredura(n)
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def carregar_ao_vivo():
     arquivo = rc.PASTA / "placar_ao_vivo.csv"
@@ -134,7 +139,7 @@ c2.metric("Regime de mercado", {"bull": "Alta", "bear": "Baixa", "lateral": "Lat
 c3.metric("Volatilidade recente", nivel_vol.capitalize())
 st.caption(f"Dados até {df.index[-1]:%d/%m/%Y %H:%M} UTC, atualizados a cada hora.")
 
-aba_hoje, aba_radar, aba_placar, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Como funciona"])
+aba_hoje, aba_radar, aba_placar, aba_mercado, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Mercado", "Como funciona"])
 
 # ---------------------------------------------------------------------------
 # Aba HOJE
@@ -288,6 +293,48 @@ with aba_placar:
             st.dataframe(recentes, hide_index=True)
             st.caption("Colunas amp_* e atr_rel em %. 'amp_radar' é o movimento previsto; 'amp_real' é o que aconteceu "
                        "(— enquanto o prazo não venceu).")
+
+# ---------------------------------------------------------------------------
+# Aba MERCADO
+# ---------------------------------------------------------------------------
+with aba_mercado:
+    st.subheader("Varredura do mercado")
+    st.caption("A volatilidade de agora de cada ativo, comparada com o último ano dele mesmo. "
+               "Mostra quem está mais agitado. Não prevê a direção do preço.")
+    quantos = st.radio("Quantos ativos", [20, 30, 50], index=1, horizontal=True,
+                       format_func=lambda x: f"{x} maiores por volume")
+    if st.button("Carregar a varredura"):
+        st.session_state["varredura_ligada"] = True
+    if not st.session_state.get("varredura_ligada"):
+        st.info("Clique em 'Carregar a varredura'. Na primeira vez leva até 1 minuto; depois fica guardada por 1 hora.")
+    else:
+        tabela, falhas = varredura_cache(quantos)
+        if tabela.empty:
+            st.error("Não consegui carregar a varredura agora. Tente de novo em alguns minutos.")
+        else:
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Ativos analisados", len(tabela))
+            m2.metric("Em volatilidade alta", int((tabela["nivel"] == "alta").sum()))
+            m3.metric("Em volatilidade baixa", int((tabela["nivel"] == "baixa").sum()))
+            mais = ", ".join(tabela["Ativo"].head(5))
+            st.markdown(f"**Mais agitados agora (em relação ao normal de cada um):** {mais}")
+
+            exibir = tabela.copy()
+            exibir["Nível"] = exibir["nivel"].map({"baixa": "🟢 baixa", "média": "🟠 média", "alta": "🔴 alta"})
+            exibir = exibir[["Ativo", "Nível", "x o normal", "Volatilidade (% por hora)", "Preço (US$)",
+                             "Var. 24h (%)", "Volume 24h (US$ mi)"]]
+            st.dataframe(exibir, hide_index=True,
+                         column_config={"x o normal": st.column_config.NumberColumn(format="%.2f"),
+                                        "Volatilidade (% por hora)": st.column_config.NumberColumn(format="%.2f"),
+                                        "Preço (US$)": st.column_config.NumberColumn(format="%.4g"),
+                                        "Var. 24h (%)": st.column_config.NumberColumn(format="%.2f"),
+                                        "Volume 24h (US$ mi)": st.column_config.NumberColumn(format="%.0f")})
+            st.caption("Nível: baixa, média ou alta em relação aos últimos 12 meses do próprio ativo (terços do histórico). "
+                       "'x o normal' é a volatilidade de agora dividida pela mediana do ano. "
+                       "A volatilidade como termômetro de risco foi testada só no BTC e no ETH. "
+                       "Para outro ativo, abra-o no buscador e veja a aba Placar.")
+            if falhas:
+                st.caption(f"Não entraram (histórico curto ou falha na Binance): {', '.join(sorted(falhas))}.")
 
 # ---------------------------------------------------------------------------
 # Aba COMO FUNCIONA

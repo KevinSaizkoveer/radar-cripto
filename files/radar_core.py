@@ -3,6 +3,7 @@ Núcleo do Radar de Situações Parecidas (dados, características, Radar e aval
 Usado pelo app.py. Não depende do Streamlit.
 """
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -367,3 +368,74 @@ def validacao_rapida(df, feats):
                        "Dias testados": int(ok.sum()), "Leitura": leitura})
     por_vol = pd.DataFrame(tabela).reindex(["baixa", "média", "alta"])[list(HORIZONTES)].round(2)
     return por_vol, pd.DataFrame(linhas).set_index("Prazo"), (float(q1), float(q2))
+
+
+# ---------------------------------------------------------------------------
+# VARREDURA DO MERCADO (volatilidade atual dos maiores ativos)
+# ---------------------------------------------------------------------------
+def top_ativos(n=30):
+    """Os n maiores ativos contra USDT na Binance, pelo volume negociado nas últimas 24h."""
+    dados = None
+    for url in URLS:
+        try:
+            r = requests.get(f"{url}/api/v3/ticker/24hr", timeout=30)
+            r.raise_for_status()
+            dados = r.json()
+            break
+        except (requests.RequestException, ValueError):
+            continue
+    linhas = []
+    for item in dados or []:
+        s = item.get("symbol", "")
+        base = s[:-4]
+        if s.endswith("USDT") and len(s) > 4 and base not in IGNORAR and base.isalnum():
+            try:
+                linhas.append({"Ativo": base, "symbol": s, "Preço (US$)": float(item["lastPrice"]),
+                               "Var. 24h (%)": float(item["priceChangePercent"]),
+                               "Volume 24h (US$ mi)": float(item["quoteVolume"]) / 1e6})
+            except (KeyError, ValueError):
+                continue
+    if not linhas:   # sem internet: lista básica, sem preços
+        linhas = [{"Ativo": a, "symbol": a + "USDT", "Preço (US$)": np.nan, "Var. 24h (%)": np.nan,
+                   "Volume 24h (US$ mi)": np.nan} for a in PRIORIDADE]
+    return sorted(linhas, key=lambda x: -(x["Volume 24h (US$ mi)"] if x["Volume 24h (US$ mi)"] == x["Volume 24h (US$ mi)"] else 0))[:n]
+
+
+def baixar_recentes(symbol, dias=365):
+    """Só os últimos 'dias' de candles de 1h (rápido: cerca de 9 pedidos para 1 ano)."""
+    inicio = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=dias)).isoformat()
+    return limpar(baixar_candles(symbol, "1h", inicio=inicio))
+
+
+def volatilidade_resumo(symbol, dias=365):
+    """Volatilidade de agora comparada com o último ano do próprio ativo."""
+    df = baixar_recentes(symbol, dias)
+    if len(df) < 24 * 120:        # menos de 120 dias de histórico
+        return None
+    a = (atr(df) / df["close"]).dropna()
+    q1, q2 = a.quantile([1 / 3, 2 / 3])
+    atual = float(a.iloc[-1])
+    nivel = "baixa" if atual < q1 else ("média" if atual < q2 else "alta")
+    return {"Volatilidade (% por hora)": atual * 100, "x o normal": atual / float(a.median()), "nivel": nivel}
+
+
+def varredura(n=30, dias=365, workers=5):
+    """Volatilidade atual dos n maiores ativos. Devolve (tabela, lista de ativos que falharam)."""
+    top = top_ativos(n)
+    resultados, falhas = [], []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futuros = {ex.submit(volatilidade_resumo, linha["symbol"], dias): linha for linha in top}
+        for fut in as_completed(futuros):
+            linha = futuros[fut]
+            try:
+                r = fut.result()
+            except Exception:
+                r = None
+            if r:
+                resultados.append({**linha, **r})
+            else:
+                falhas.append(linha["Ativo"])
+    if not resultados:
+        return pd.DataFrame(), falhas
+    tabela = pd.DataFrame(resultados).sort_values("x o normal", ascending=False).reset_index(drop=True)
+    return tabela, falhas
