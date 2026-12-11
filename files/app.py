@@ -105,7 +105,11 @@ def grafico_preco_vol(df, feats, cortes, dias):
 st.title("📡 Radar de Situações Parecidas")
 st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
 ativos = lista_ativos()
-sigla = st.selectbox("Ativo (digite para buscar)", list(ativos), index=0)
+lista_siglas = list(ativos)
+inicial = st.query_params.get("ativo", "BTC")
+sigla = st.selectbox("Ativo (digite para buscar)", lista_siglas,
+                     index=lista_siglas.index(inicial) if inicial in lista_siglas else 0)
+st.query_params["ativo"] = sigla      # o endereço da página passa a guardar o ativo: dá para salvar nos favoritos
 symbol = ativos[sigla]
 st.caption("Todos os criptoativos negociados contra USDT na Binance. O backtest completo existe só para BTC e ETH; "
            "para os demais o painel usa uma validação rápida da volatilidade.")
@@ -162,7 +166,8 @@ if st.button("🔄 Atualizar agora"):
     st.cache_data.clear()      # esquece os dados guardados e busca tudo de novo
     st.rerun()
 
-aba_hoje, aba_radar, aba_placar, aba_mercado, aba_como = st.tabs(["Hoje", "Radar", "Placar", "Mercado", "Como funciona"])
+aba_hoje, aba_ritmo, aba_radar, aba_placar, aba_mercado, aba_como = st.tabs(
+    ["Hoje", "Ritmo", "Radar", "Placar", "Mercado", "Como funciona"])
 
 # ---------------------------------------------------------------------------
 # Aba HOJE
@@ -174,6 +179,16 @@ with aba_hoje:
     banner(f"**Volatilidade {nivel_vol.upper()}** ({atr_atual * 100:.2f}% por hora). Em dias assim, o preço costumou "
            f"se mexer cerca de **{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e "
            f"**{linha['7d']:.1f}%** em 7 dias ({fonte}).")
+    percentil = float((feats["atr_rel"] < atr_atual).mean() * 100)
+    dias_nivel = rc.dias_no_nivel(feats, cortes)
+    st.markdown(
+        f"""<div style="position:relative;height:16px;border-radius:8px;margin:14px 0 6px 0;
+        background:linear-gradient(90deg,#2ecc71 0%,#2ecc71 33%,#f39c12 33%,#f39c12 67%,#e74c3c 67%,#e74c3c 100%);">
+        <div style="position:absolute;left:{percentil:.1f}%;top:-15px;transform:translateX(-50%);font-size:18px;line-height:1;">▼</div></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;opacity:.7;"><span>calma</span><span>normal</span><span>agitada</span></div>""",
+        unsafe_allow_html=True)
+    st.caption(f"Hoje {sigla} está mais agitado que {percentil:.0f}% da história dele. "
+               f"Há {dias_nivel} dia{'s' if dias_nivel != 1 else ''} seguido{'s' if dias_nivel != 1 else ''} em volatilidade {nivel_vol}.")
     with st.expander("Ver todos os níveis"):
         st.dataframe(por_vol)
         st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "
@@ -184,6 +199,17 @@ with aba_hoje:
     if bt is None:
         st.info(f"{sigla} não tem backtest completo. As faixas e os números acima vêm de uma validação rápida, "
                 "só com a volatilidade (veja a aba Placar). O Radar abaixo é só para contexto, sem nível de risco validado.")
+
+    st.subheader("E em reais?")
+    valor = st.number_input(f"Quanto você tem (ou pensa em ter) em {sigla}? (R$)", min_value=0.0, value=1000.0, step=100.0)
+    p10 = res["tabela"].loc["Cenário ruim (p10) %"]
+    linhas_reais = {}
+    for nome in rc.HORIZONTES:
+        linhas_reais[nome] = {"Movimento típico (± R$)": reais(valor * float(linha[nome]) / 100),
+                              "Cenário ruim nos casos parecidos (R$)": "-" + reais(valor * abs(float(p10[nome])) / 100)}
+    st.dataframe(pd.DataFrame(linhas_reais).T)
+    st.caption("Conta ilustrativa: aplica ao seu valor o movimento médio de dias com a mesma volatilidade e o cenário ruim "
+               "(p10) dos casos parecidos. Descreve o passado, não prevê o futuro, não considera taxas e não é recomendação.")
 
     st.subheader("O que o Radar vê: movimento típico em situações parecidas")
     if bt is not None:
@@ -225,6 +251,30 @@ with aba_hoje:
         comparacao = pd.DataFrame({"Chance de alta nos casos parecidos %": res["alta_casos"],
                                    "Chance de alta em todo o histórico %": res["alta_base"]}).round(1)
         st.dataframe(comparacao)
+
+# ---------------------------------------------------------------------------
+# Aba RITMO
+# ---------------------------------------------------------------------------
+with aba_ritmo:
+    st.subheader("Em que horas o preço mais se mexe")
+    mapa = rc.ritmo_semana(df)
+    fig_r, ax_r = plt.subplots(figsize=(10, 3.6))
+    img = ax_r.imshow(mapa.values, aspect="auto", cmap="YlOrRd", origin="upper")
+    ax_r.set_yticks(range(7))
+    ax_r.set_yticklabels(["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"])
+    ax_r.set_xticks(range(0, 24, 2))
+    ax_r.set_xticklabels([f"{h}h" for h in range(0, 24, 2)])
+    ax_r.set_xlabel("hora (horário de Brasília)")
+    fig_r.colorbar(img, ax=ax_r, label="vezes a média (1,0 = média)")
+    fig_r.tight_layout()
+    st.pyplot(fig_r)
+    nomes_dia = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+    celulas = mapa.stack().sort_values(ascending=False)
+    mais = ", ".join(f"{nomes_dia[d]} {h}h ({v:.1f}x)" for (d, h), v in celulas.head(3).items())
+    menos = ", ".join(f"{nomes_dia[d]} {h}h ({v:.1f}x)" for (d, h), v in celulas.tail(3).items())
+    st.markdown(f"**Mais agitado:** {mais}.  \n**Mais calmo:** {menos}.")
+    st.caption("Média dos últimos 12 meses do movimento por hora, em horário de Brasília (UTC-3). "
+               "Descreve o passado e não garante que o padrão se repita.")
 
 # ---------------------------------------------------------------------------
 # Aba RADAR

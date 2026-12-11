@@ -451,3 +451,32 @@ def cotacao_usdt_brl():
         except (requests.RequestException, ValueError, KeyError):
             continue
     return None
+
+
+# ---------------------------------------------------------------------------
+# EXTRAS DE LAYOUT: persistência do nível e mapa da semana
+# ---------------------------------------------------------------------------
+def dias_no_nivel(feats, cortes):
+    """Há quantos dias seguidos a volatilidade está no mesmo nível (baixa, média ou alta)."""
+    diario = feats["atr_rel"].resample("1D").mean().dropna()
+    nivel = np.where(diario.values < cortes[0], 0, np.where(diario.values < cortes[1], 1, 2))
+    n = 1
+    for v in nivel[-2::-1]:
+        if v == nivel[-1]:
+            n += 1
+        else:
+            break
+    return n
+
+
+def ritmo_semana(df, dias=365, fuso_h=-3):
+    """Movimento médio por hora, por dia da semana e hora do dia (horário de Brasília, UTC-3).
+    Devolve uma tabela 7 x 24 em 'vezes a média geral' (1,0 = média)."""
+    recorte = df.index[-1] - pd.Timedelta(days=dias)
+    d = df[df.index >= recorte]
+    mov = d["close"].pct_change().abs() * 100
+    idx = mov.index + pd.Timedelta(hours=fuso_h)
+    t = pd.DataFrame({"mov": mov.values, "dia": idx.dayofweek, "hora": idx.hour}).dropna()
+    mapa = t.pivot_table(index="dia", columns="hora", values="mov", aggfunc="mean")
+    mapa = mapa.reindex(index=range(7), columns=range(24))
+    return mapa / np.nanmean(mapa.values)
