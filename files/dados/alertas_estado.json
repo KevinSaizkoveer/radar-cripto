@@ -1,0 +1,20 @@
+{
+ "BTCUSDT": {
+  "nivel": "alta",
+  "candidato": null,
+  "contagem": 0,
+  "ultimo_alerta": null
+ },
+ "ETHUSDT": {
+  "nivel": "alta",
+  "candidato": null,
+  "contagem": 0,
+  "ultimo_alerta": null
+ },
+ "SOLUSDT": {
+  "nivel": "alta",
+  "candidato": null,
+  "contagem": 0,
+  "ultimo_alerta": null
+ }
+}
