@@ -12,6 +12,33 @@ import radar_core as rc
 
 st.set_page_config(page_title="Radar de Situações Parecidas", page_icon="📡", layout="wide", initial_sidebar_state="collapsed")
 
+APP_VERSION = "2.0 (dez/2026)"
+
+# Gráficos combinando com o tema do app (escuro quando o tema do Streamlit for escuro)
+ESCURO = st.get_option("theme.base") == "dark"
+COR_TEXTO = "#E6EAF2" if ESCURO else "#111111"
+if ESCURO:
+    plt.rcParams.update({"figure.facecolor": "#0E1117", "axes.facecolor": "#0E1117", "savefig.facecolor": "#0E1117",
+                         "text.color": COR_TEXTO, "axes.labelcolor": COR_TEXTO, "xtick.color": COR_TEXTO,
+                         "ytick.color": COR_TEXTO, "axes.edgecolor": "#4A5060", "grid.color": "#2A2F3A",
+                         "legend.facecolor": "#0E1117", "legend.edgecolor": "#4A5060"})
+plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "font.size": 10})
+
+st.markdown("<style>.block-container {padding-top: 2.2rem; max-width: 1200px;}</style>", unsafe_allow_html=True)
+
+
+def num(v, casas=1):
+    """Número no padrão brasileiro: vírgula nos decimais e ponto nos milhares."""
+    return f"{v:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def pct(v, casas=1):
+    return num(v, casas) + "%"
+
+
+def usd(v):
+    return "US$ " + (num(v, 2) if v >= 1 else num(v, 4))
+
 
 # ---------------------------------------------------------------------------
 # Dados (com cache de 1 hora, para não baixar a cada clique)
@@ -58,8 +85,7 @@ def cotacao_brl():
 
 def reais(v):
     """Formata em reais, no padrão brasileiro (R$ 1.234,56)."""
-    texto = f"{v:,.2f}" if v >= 1 else f"{v:.4f}"
-    return "R$ " + texto.replace(",", "X").replace(".", ",").replace("X", ".")
+    return "R$ " + (num(v, 2) if v >= 1 else num(v, 4))
 
 
 @st.cache_data(ttl=3600, max_entries=3, show_spinner="Varrendo o mercado (pode levar até 1 minuto)...")
@@ -91,7 +117,7 @@ def grafico_barras_dias(diario, cortes):
     cores = np.where(valores < q1, "#2ecc71", np.where(valores < q2, "#f39c12", "#e74c3c"))
     fig, ax = plt.subplots(figsize=(10, 3.2))
     ax.bar(diario.index, valores, color=cores, width=0.85)
-    ax.bar(diario.index[-1:], valores[-1:], color=cores[-1:], width=0.85, edgecolor="black", linewidth=1.5)
+    ax.bar(diario.index[-1:], valores[-1:], color=cores[-1:], width=0.85, edgecolor=COR_TEXTO, linewidth=1.5)
     ax.axhline(q1, color="gray", lw=0.9, ls="--")
     ax.axhline(q2, color="gray", lw=0.9, ls="--")
     ax.set_ylabel("volatilidade (% por hora)")
@@ -106,6 +132,93 @@ def grafico_barras_dias(diario, cortes):
     return fig
 
 
+def relatorio_figura(sigla, df, feats, cortes, por_vol, nivel_vol, atr_atual, fonte, regime, taxa_brl):
+    """Página única (A4) com o resumo de risco do ativo, em fundo branco para imprimir."""
+    estilo = {"text.color": "black", "axes.labelcolor": "black", "xtick.color": "black", "ytick.color": "black",
+              "axes.edgecolor": "black", "figure.facecolor": "white", "axes.facecolor": "white",
+              "savefig.facecolor": "white", "legend.facecolor": "white", "legend.edgecolor": "#CCCCCC"}
+    with plt.rc_context(estilo):
+        percentil = float((feats["atr_rel"] < atr_atual).mean() * 100)
+        dias_nivel = rc.dias_no_nivel(feats, cortes)
+        preco = float(df["close"].iloc[-1])
+        cor_nivel = {"baixa": "#1e8e3e", "média": "#e08a00", "alta": "#d93025"}[nivel_vol]
+        linha = por_vol.loc[nivel_vol]
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.text(0.07, 0.955, "Radar de Situações Parecidas", fontsize=20, fontweight="bold")
+        fig.text(0.07, 0.933, f"{sigla}USDT  ·  gerado em {pd.Timestamp.now(tz='UTC'):%d/%m/%Y %H:%M} UTC  ·  "
+                              f"dados até {df.index[-1]:%d/%m/%Y %H:%M} UTC", fontsize=9, color="#555555")
+        fig.add_artist(plt.Line2D([0.07, 0.93], [0.922, 0.922], color="#CCCCCC", lw=1))
+
+        fig.text(0.07, 0.895, "Volatilidade recente", fontsize=10, color="#555555")
+        fig.text(0.07, 0.862, nivel_vol.upper(), fontsize=26, fontweight="bold", color=cor_nivel)
+        fig.text(0.36, 0.895, "Preço", fontsize=10, color="#555555")
+        fig.text(0.36, 0.865, usd(preco), fontsize=18, fontweight="bold")
+        if taxa_brl:
+            fig.text(0.36, 0.845, f"≈ {reais(preco * taxa_brl)}", fontsize=9, color="#555555")
+        fig.text(0.68, 0.895, "Regime de mercado", fontsize=10, color="#555555")
+        fig.text(0.68, 0.865, regime, fontsize=18, fontweight="bold")
+
+        fig.text(0.07, 0.805, f"Está mais agitada que {num(percentil, 0)}% da história do ativo e há {dias_nivel} "
+                              f"dia{'s' if dias_nivel != 1 else ''} neste nível ({num(atr_atual * 100, 2)}% por hora).", fontsize=10)
+        fig.text(0.07, 0.782, f"Em dias assim, o preço costumou se mexer cerca de {pct(linha['4h'])} em 4h, "
+                              f"{pct(linha['24h'])} em 24h e {pct(linha['7d'])} em 7 dias.", fontsize=10)
+        fig.text(0.07, 0.762, f"Base: {fonte}.", fontsize=8, color="#555555")
+
+        ax_t = fig.add_axes([0.07, 0.62, 0.86, 0.12])
+        ax_t.axis("off")
+        niveis = ["baixa", "média", "alta"]
+        celulas = [[n.capitalize(), pct(por_vol.loc[n, "4h"]), pct(por_vol.loc[n, "24h"]), pct(por_vol.loc[n, "7d"])] for n in niveis]
+        tb = ax_t.table(cellText=celulas, colLabels=["Volatilidade", "Movimento médio em 4h", "em 24h", "em 7 dias"],
+                        cellLoc="center", loc="center")
+        tb.auto_set_font_size(False)
+        tb.set_fontsize(9)
+        tb.scale(1, 1.7)
+        for j in range(4):
+            tb[(0, j)].set_facecolor("#EEEEEE")
+            tb[(niveis.index(nivel_vol) + 1, j)].set_facecolor("#FFF3CD")
+        fig.text(0.07, 0.605, "Linha destacada = nível de agora. Valores: movimento real médio (em módulo) do backtest.",
+                 fontsize=8, color="#555555")
+
+        recorte = feats.index[-1] - pd.Timedelta(days=90)
+        preco_serie = df["close"][df.index >= recorte]
+        atr_serie = feats["atr_rel"][feats.index >= recorte] * 100
+        ax1 = fig.add_axes([0.1, 0.33, 0.83, 0.23])
+        ax1.plot(preco_serie.index, preco_serie.values, color="#1f77b4", lw=1.4)
+        ax1.set_ylabel("preço (US$)")
+        ax1.set_title("Últimos 90 dias", fontsize=10, loc="left")
+        ax1.tick_params(labelbottom=False)
+        ax2 = fig.add_axes([0.1, 0.12, 0.83, 0.17], sharex=ax1)
+        ax2.plot(atr_serie.index, atr_serie.values, color="black", lw=0.9)
+        q1, q2 = [q * 100 for q in cortes]
+        topo = max(float(atr_serie.max()), q2 * 1.5)
+        ax2.axhspan(0, q1, color="#2ecc71", alpha=0.18)
+        ax2.axhspan(q1, q2, color="#f39c12", alpha=0.18)
+        ax2.axhspan(q2, topo * 1.05, color="#e74c3c", alpha=0.18)
+        ax2.set_ylim(0, topo * 1.05)
+        ax2.set_ylabel("volatilidade (% por hora)")
+        for ax in (ax1, ax2):
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+
+        fig.text(0.07, 0.07, "Aviso: conteúdo informativo, sem recomendação de investimento, consultoria ou oferta. "
+                             "Resultado passado não garante resultado futuro.", fontsize=7.5, color="#555555")
+        fig.text(0.07, 0.055, "Criptoativos são de alto risco e podem gerar perda total. "
+                              "Dados: Binance (candles de 1 hora).", fontsize=7.5, color="#555555")
+        fig.patch.set_facecolor("white")
+        return fig
+
+
+def gerar_pdf(*args):
+    import io
+    from matplotlib.backends.backend_pdf import PdfPages
+    fig = relatorio_figura(*args)
+    buf = io.BytesIO()
+    with PdfPages(buf) as pdf:
+        pdf.savefig(fig, facecolor="white")
+    plt.close(fig)
+    return buf.getvalue()
+
+
 def grafico_preco_vol(df, feats, cortes, dias):
     """Preço (em cima) e volatilidade recente com as faixas baixa/média/alta (embaixo)."""
     inicio = feats.index[-1] - pd.Timedelta(days=dias)
@@ -114,7 +227,7 @@ def grafico_preco_vol(df, feats, cortes, dias):
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 5.5), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
     ax1.plot(preco.index, preco.values, color="tab:blue", lw=1.5)
     ax1.set_ylabel("preço (US$)")
-    ax2.plot(atr.index, atr.values, color="black", lw=1)
+    ax2.plot(atr.index, atr.values, color=COR_TEXTO, lw=1)
     if cortes is not None:
         q1, q2 = [q * 100 for q in cortes]
         topo = max(float(atr.max()), q2 * 1.5)
@@ -131,7 +244,7 @@ def grafico_preco_vol(df, feats, cortes, dias):
 # Barra lateral
 # ---------------------------------------------------------------------------
 st.title("📡 Radar de Situações Parecidas")
-st.caption("Painel de contexto e risco. Não é recomendação de investimento.")
+st.caption(f"Painel de contexto e risco para criptoativos · versão {APP_VERSION}. Não é recomendação de investimento.")
 ativos = lista_ativos()
 lista_siglas = list(ativos)
 inicial = st.query_params.get("ativo", "BTC")
@@ -183,19 +296,27 @@ if aviso:
     st.warning(aviso)
 
 c1, c2, c3 = st.columns(3)
-c1.metric(symbol, f"US$ {df['close'].iloc[-1]:,.4g}" if df["close"].iloc[-1] < 1 else f"US$ {df['close'].iloc[-1]:,.2f}")
+c1.metric(symbol, usd(float(df["close"].iloc[-1])))
 taxa_brl = cotacao_brl()
 if taxa_brl:
     c1.caption(f"≈ {reais(float(df['close'].iloc[-1]) * taxa_brl)}")
 c2.metric("Regime de mercado", {"bull": "Alta", "bear": "Baixa", "lateral": "Lateral"}[res["regime"]])
 c3.metric("Volatilidade recente", nivel_vol.capitalize())
 st.caption(f"Dados até {df.index[-1]:%d/%m/%Y %H:%M} UTC, atualizados a cada hora.")
-if st.button("🔄 Atualizar agora"):
+col_b1, col_b2, col_b3, _ = st.columns([1, 1.3, 1.3, 3])
+if col_b1.button("🔄 Atualizar agora"):
     st.cache_data.clear()      # esquece os dados guardados e busca tudo de novo
     st.rerun()
+if col_b2.button("📄 Gerar relatório em PDF"):
+    nome_pdf = f"radar_{sigla}_{pd.Timestamp.now():%Y%m%d}.pdf"
+    regime_txt = {"bull": "Alta", "bear": "Baixa", "lateral": "Lateral"}[res["regime"]]
+    st.session_state["pdf"] = (nome_pdf, gerar_pdf(sigla, df, feats, cortes, por_vol, nivel_vol, atr_atual, fonte, regime_txt, taxa_brl))
+pdf_guardado = st.session_state.get("pdf")
+if pdf_guardado and pdf_guardado[0].startswith(f"radar_{sigla}_"):
+    col_b3.download_button("⬇️ Baixar o PDF", data=pdf_guardado[1], file_name=pdf_guardado[0], mime="application/pdf")
 
 aba_hoje, aba_ritmo, aba_radar, aba_placar, aba_comparar, aba_mercado, aba_como = st.tabs(
-    ["Hoje", "Ritmo", "Radar", "Placar", "Comparar", "Mercado", "Como funciona"])
+    ["Hoje", "Ritmo", "Radar", "Placar", "Comparar", "Mercado", "Metodologia"])
 
 # ---------------------------------------------------------------------------
 # Aba HOJE
@@ -204,9 +325,9 @@ with aba_hoje:
     st.subheader("Risco agora")
     linha = por_vol.loc[nivel_vol]
     banner = {"baixa": st.success, "média": st.warning, "alta": st.error}[nivel_vol]
-    banner(f"**Volatilidade {nivel_vol.upper()}** ({atr_atual * 100:.2f}% por hora). Em dias assim, o preço costumou "
-           f"se mexer cerca de **{linha['4h']:.1f}%** em 4h, **{linha['24h']:.1f}%** em 24h e "
-           f"**{linha['7d']:.1f}%** em 7 dias ({fonte}).")
+    banner(f"**Volatilidade {nivel_vol.upper()}** ({num(atr_atual * 100, 2)}% por hora). Em dias assim, o preço costumou "
+           f"se mexer cerca de **{pct(linha['4h'])}** em 4h, **{pct(linha['24h'])}** em 24h e "
+           f"**{pct(linha['7d'])}** em 7 dias ({fonte}).")
     percentil = float((feats["atr_rel"] < atr_atual).mean() * 100)
     dias_nivel = rc.dias_no_nivel(feats, cortes)
     st.markdown(
@@ -215,7 +336,7 @@ with aba_hoje:
         <div style="position:absolute;left:{percentil:.1f}%;top:-15px;transform:translateX(-50%);font-size:18px;line-height:1;">▼</div></div>
         <div style="display:flex;justify-content:space-between;font-size:12px;opacity:.7;"><span>calma</span><span>normal</span><span>agitada</span></div>""",
         unsafe_allow_html=True)
-    st.caption(f"Hoje {sigla} está mais agitado que {percentil:.0f}% da história dele. "
+    st.caption(f"Hoje {sigla} está mais agitado que {num(percentil, 0)}% da história dele. "
                f"Há {dias_nivel} dia{'s' if dias_nivel != 1 else ''} seguido{'s' if dias_nivel != 1 else ''} em volatilidade {nivel_vol}.")
     st.markdown("**Volatilidade dia a dia**")
     dias_barras = st.radio("Dias no gráfico de barras", [60, 120, 180], index=1, horizontal=True,
@@ -263,8 +384,8 @@ with aba_hoje:
     for coluna, nome in zip(colunas, rc.HORIZONTES):
         amp, base = res["amp"][nome], res["amp_base"][nome]
         with coluna:
-            st.metric(f"Movimento típico em {nome}", f"±{amp * 100:.1f}%",
-                      f"{amp / base:.1f}x o normal", delta_color="off")
+            st.metric(f"Movimento típico em {nome}", f"±{pct(amp * 100)}",
+                      f"{num(amp / base)}x o normal", delta_color="off")
             if bt is not None and validado:
                 nivel = rc.nivel_risco(amp, bt, nome)
                 cor = {"baixo": "green", "médio": "orange", "alto": "red"}[nivel]
@@ -274,7 +395,7 @@ with aba_hoje:
 
     st.subheader("Cenários nos casos parecidos")
     cenarios = res["tabela"].rename(index=lambda s: s.replace(" %", ""))
-    st.dataframe(cenarios.apply(lambda col: col.map(lambda v: f"{v:.1f}%")))
+    st.dataframe(cenarios.apply(lambda col: col.map(lambda v: pct(v))))
     st.caption("Cenário ruim e bom: 10% dos casos terminaram pior (ou melhor) que esse valor. "
                "Queda no caminho: o pior ponto atingido antes do fim do prazo.")
 
@@ -304,8 +425,8 @@ with aba_ritmo:
     st.pyplot(fig_r)
     nomes_dia = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
     celulas = mapa.stack().sort_values(ascending=False)
-    mais = ", ".join(f"{nomes_dia[d]} {h}h ({v:.1f}x)" for (d, h), v in celulas.head(3).items())
-    menos = ", ".join(f"{nomes_dia[d]} {h}h ({v:.1f}x)" for (d, h), v in celulas.tail(3).items())
+    mais = ", ".join(f"{nomes_dia[d]} {h}h ({num(v)}x)" for (d, h), v in celulas.head(3).items())
+    menos = ", ".join(f"{nomes_dia[d]} {h}h ({num(v)}x)" for (d, h), v in celulas.tail(3).items())
     st.markdown(f"**Mais agitado:** {mais}.  \n**Mais calmo:** {menos}.")
     st.caption("Média dos últimos 12 meses do movimento por hora, em horário de Brasília (UTC-3). "
                "Descreve o passado e não garante que o padrão se repita.")
@@ -319,7 +440,7 @@ with aba_radar:
     fig, ax = plt.subplots(figsize=(10, 4.5))
     ax.plot(m.T, color="gray", alpha=0.25, lw=1)
     ax.plot(np.median(m, axis=0), color="tab:blue", lw=2.5, label="mediana dos casos")
-    ax.axhline(0, color="black", lw=0.8)
+    ax.axhline(0, color=COR_TEXTO, lw=0.8)
     ax.set_xlabel("horas depois")
     ax.set_ylabel("variação do preço (%)")
     ax.legend()
@@ -492,7 +613,7 @@ with aba_mercado:
             parte_alta = float((tabela["nivel"] == "alta").mean() * 100)
             clima = " Mercado mais agitado que o normal." if parte_alta >= 50 else (
                 " Mercado mais calmo que o normal." if parte_alta <= 15 else "")
-            st.markdown(f"**Pulso do mercado:** {parte_alta:.0f}% dos ativos analisados estão em volatilidade alta. "
+            st.markdown(f"**Pulso do mercado:** {num(parte_alta, 0)}% dos ativos analisados estão em volatilidade alta. "
                         f"Num dia típico seria perto de 33%.{clima}")
             mais = ", ".join(tabela["Ativo"].head(5))
             st.markdown(f"**Mais agitados agora (em relação ao normal de cada um):** {mais}")
@@ -515,27 +636,50 @@ with aba_mercado:
                 st.caption(f"Não entraram (histórico curto ou falha na Binance): {', '.join(sorted(falhas))}.")
 
 # ---------------------------------------------------------------------------
-# Aba COMO FUNCIONA
+# Aba METODOLOGIA
 # ---------------------------------------------------------------------------
 with aba_como:
+    st.subheader("Metodologia")
     st.markdown("""
-**Ideia:** cada hora do histórico vira uma "impressão digital" com 9 números (tendência, momentum, RSI,
-volatilidade, volume, posição nos últimos 90 dias). O Radar procura no passado os momentos mais parecidos
-com agora, no mesmo regime de mercado, e mostra o que aconteceu depois.
+**O que é.** Um painel de contexto e risco para criptoativos. Ele mede o quanto o preço costuma se mexer a partir das
+condições de agora. Não indica compra nem venda e não prevê a direção do preço.
 
-**O que o backtest mostrou (BTC, desde 2018):**
-- Para **direção** (sobe ou cai), o Radar foi pior que o palpite bobo, porque exagera a confiança.
-- Para **risco** (tamanho do movimento), ele separou bem os dias calmos dos agitados. Por isso este é um painel de risco.
-- Num teste mais duro, a volatilidade recente (ATR) sozinha previu o tamanho do movimento melhor que o Radar no BTC (4h: 0,34 contra 0,28; 24h: 0,27 contra 0,22; 7 dias: 0,16 contra 0,12) e também no ETH em 4h e 24h. Combinar os dois não ajudou no BTC. No ETH, em 7 dias, o Radar+ATR foi um pouco melhor (0,18 contra 0,14 do ATR), um indício que o BTC não confirmou. Por isso o painel destaca a volatilidade recente e mostra o Radar como complemento.
+**Dados.** Candles de 1 hora da Binance (pares contra USDT), atualizados a cada hora. O preço em reais usa o par USDT/BRL.
 
-Os números acima são do BTC e do ETH, que têm backtest completo. Para os demais ativos, o painel usa uma validação rápida, só com a volatilidade (veja a aba Placar).
+**Como o risco é medido.**
+- *Principal:* a volatilidade recente (ATR, o tamanho médio das variações do preço nas últimas horas), classificada em
+  baixa, média e alta em relação à história do próprio ativo.
+- *Complemento:* o Radar. Cada hora do histórico vira uma "impressão digital" com 9 números (tendência, momentum, RSI,
+  volatilidade, volume e posição nos últimos 90 dias). O Radar procura no passado os momentos mais parecidos com agora,
+  no mesmo regime de mercado, e mostra o que aconteceu depois.
 
-**Limites:**
-- O passado não garante o futuro, e cripto muda de regime rápido.
+**O que a validação mostrou** (teste walk-forward, em que cada previsão usa só dados anteriores ao dia; BTC e ETH, 2020 a 2026):
+- **Risco** (tamanho do movimento): é previsível. Dias de volatilidade alta tiveram movimentos bem maiores que os de baixa.
+- A **volatilidade recente sozinha** previu o tamanho do movimento tão bem quanto o Radar, ou melhor, na maioria dos prazos
+  (correlação no BTC: 0,34, 0,27 e 0,16 contra 0,28, 0,22 e 0,12 do Radar, em 4h, 24h e 7 dias). No ETH, o Radar+ATR foi um
+  pouco melhor em 7 dias (0,18 contra 0,14), um indício que o BTC não confirmou.
+- **Direção** (sobe ou cai): não superou o palpite bobo (sempre dizer a média histórica). Por isso o painel não indica direção.
+- Para os demais ativos, o painel usa uma validação rápida, só com a volatilidade (aba Placar).
+
+**Limitações.**
+- O passado não garante o futuro, e criptoativos mudam de regime rápido.
 - Notícias e eventos inesperados não entram nos indicadores.
 - Boa parte do sinal de risco vem da persistência da volatilidade, um efeito conhecido: períodos agitados tendem a continuar agitados.
-- Isto não é recomendação de investimento.
+- O placar ao vivo (previsões conferidas com dados novos) ainda está em construção, e é ele que dará a evidência fora da amostra.
+
+**Aviso legal.** Este conteúdo é informativo. Não é recomendação de investimento, consultoria financeira nem oferta de
+compra ou venda. Criptoativos são de alto risco e podem gerar perda total do valor investido. As decisões são de
+responsabilidade de quem usa. Não há garantia de precisão nem de disponibilidade dos dados. O app não pede nem guarda dados pessoais.
 """)
+
+    st.subheader("Status do sistema")
+    status = [("Versão do app", APP_VERSION), ("Fonte dos dados", "Binance (candles de 1 hora)"),
+              (f"Dados de {sigla} até", f"{df.index[-1]:%d/%m/%Y %H:%M} UTC")]
+    for s in ("BTCUSDT", "ETHUSDT"):
+        lv = carregar_ao_vivo(s)
+        status.append((f"Placar ao vivo {s[:-4]}", "sem leituras ainda" if lv is None or lv.empty
+                       else f"{len(lv)} leituras, a última em {lv['data'].max():%d/%m/%Y %H:%M} UTC"))
+    st.dataframe(pd.DataFrame(status, columns=["Item", "Situação"]), hide_index=True)
 
     with st.expander("Glossário"):
         st.markdown("""
@@ -545,6 +689,15 @@ Os números acima são do BTC e do ETH, que têm backtest completo. Para os dema
 - **Queda no caminho:** o pior ponto atingido antes do fim do prazo.
 - **Backtest walk-forward:** teste que usa só dados anteriores a cada dia, sem olhar o futuro.
 - **Palpite bobo:** sempre dizer a média histórica. É o adversário que o Radar precisa vencer.
+- **Correlação:** de -1 a 1; perto de 1 os números andam juntos, perto de 0 não têm relação.
+""")
+
+    with st.expander("O que mudou em cada versão"):
+        st.markdown("""
+- **2.0 (dez/2026):** buscador de qualquer criptoativo da Binance, aba Mercado (varredura dos maiores), aba Comparar,
+  aba Ritmo (mapa da semana), termômetro e barras diárias de volatilidade, cálculo em reais, relatório em PDF,
+  alertas no celular, placar ao vivo de BTC e ETH, números no padrão brasileiro.
+- **1.x:** Radar de situações parecidas, backtest walk-forward, teste contra a volatilidade simples e primeiro placar ao vivo.
 """)
 
 st.divider()
