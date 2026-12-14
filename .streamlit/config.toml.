@@ -1,0 +1,12 @@
+# Tema visual do app. No GitHub, este arquivo precisa ficar na RAIZ do repositório,
+# com o caminho .streamlit/config.toml (com o ponto no começo).
+[theme]
+base = "dark"
+primaryColor = "#16C6A8"
+backgroundColor = "#0E1117"
+secondaryBackgroundColor = "#161B26"
+textColor = "#E6EAF2"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"
