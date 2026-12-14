@@ -3,6 +3,7 @@ Radar de Situações Parecidas - painel de risco para criptoativos.
 Rodar localmente:  streamlit run app.py
 """
 import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -76,6 +77,38 @@ def carregar_ao_vivo(symbol):
         live["symbol"] = "BTCUSDT"
     live["symbol"] = live["symbol"].fillna("BTCUSDT")
     return live[live["symbol"] == symbol].drop(columns="symbol").reset_index(drop=True)
+
+
+@st.cache_data(ttl=3600, max_entries=6, show_spinner="Baixando os ativos (até 1 minuto)...")
+def comparar_cache(simbolos):
+    return rc.comparar(list(simbolos))
+
+
+def grafico_calendario(datas, niveis):
+    """Calendário de volatilidade: cada quadradinho é um dia (colunas = semanas)."""
+    primeira_segunda = (datas[0] - pd.Timedelta(days=datas[0].dayofweek)).normalize()
+    pos = [(d.normalize() - primeira_segunda).days for d in datas]
+    semanas = max(pos) // 7 + 1
+    grade = np.full((7, semanas), np.nan)
+    for p, v in zip(pos, niveis):
+        grade[p % 7, p // 7] = v
+    cmap = ListedColormap(["#2ecc71", "#f39c12", "#e74c3c"])
+    cmap.set_bad(alpha=0)
+    fig, ax = plt.subplots(figsize=(10, 2.3))
+    ax.imshow(np.ma.masked_invalid(grade), cmap=cmap, vmin=0, vmax=2, aspect="auto")
+    ax.set_yticks(range(7))
+    ax.set_yticklabels(["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"], fontsize=8)
+    marcas = list(range(0, semanas, 4))
+    ax.set_xticks(marcas)
+    ax.set_xticklabels([f"{(primeira_segunda + pd.Timedelta(days=7 * w)):%d/%m}" for w in marcas], fontsize=8)
+    ax.set_xticks([x - 0.5 for x in range(semanas + 1)], minor=True)
+    ax.set_yticks([y - 0.5 for y in range(8)], minor=True)
+    ax.grid(which="minor", color="white", linewidth=1.5)
+    ax.tick_params(which="minor", length=0)
+    for lado in ax.spines.values():
+        lado.set_visible(False)
+    fig.tight_layout()
+    return fig
 
 
 def grafico_preco_vol(df, feats, cortes, dias):
@@ -166,8 +199,8 @@ if st.button("🔄 Atualizar agora"):
     st.cache_data.clear()      # esquece os dados guardados e busca tudo de novo
     st.rerun()
 
-aba_hoje, aba_ritmo, aba_radar, aba_placar, aba_mercado, aba_como = st.tabs(
-    ["Hoje", "Ritmo", "Radar", "Placar", "Mercado", "Como funciona"])
+aba_hoje, aba_ritmo, aba_radar, aba_placar, aba_comparar, aba_mercado, aba_como = st.tabs(
+    ["Hoje", "Ritmo", "Radar", "Placar", "Comparar", "Mercado", "Como funciona"])
 
 # ---------------------------------------------------------------------------
 # Aba HOJE
@@ -189,6 +222,10 @@ with aba_hoje:
         unsafe_allow_html=True)
     st.caption(f"Hoje {sigla} está mais agitado que {percentil:.0f}% da história dele. "
                f"Há {dias_nivel} dia{'s' if dias_nivel != 1 else ''} seguido{'s' if dias_nivel != 1 else ''} em volatilidade {nivel_vol}.")
+    st.markdown("**Os últimos 4 meses, dia a dia**")
+    datas_f, niveis_f = rc.faixa_niveis(feats, cortes)
+    st.pyplot(grafico_calendario(datas_f, niveis_f))
+    st.caption("Cada quadradinho é um dia: verde = volatilidade baixa, laranja = média, vermelha = alta.")
     with st.expander("Ver todos os níveis"):
         st.dataframe(por_vol)
         st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "
@@ -368,6 +405,72 @@ with aba_placar:
                        "(— enquanto o prazo não venceu).")
 
 # ---------------------------------------------------------------------------
+# Aba COMPARAR
+# ---------------------------------------------------------------------------
+with aba_comparar:
+    st.subheader("Comparar ativos")
+    padrao = [s for s in dict.fromkeys([sigla, "BTC", "ETH"]) if s in ativos][:3]
+    escolha = st.multiselect("Escolha de 2 a 4 ativos (digite para buscar)", lista_siglas, default=padrao, max_selections=4)
+    if st.button("Comparar"):
+        st.session_state["comparar_ligado"] = True
+    if len(escolha) < 2:
+        st.info("Escolha pelo menos 2 ativos.")
+    elif not st.session_state.get("comparar_ligado"):
+        st.info("Clique em 'Comparar'. Na primeira vez leva alguns segundos; depois fica guardado por 1 hora.")
+    else:
+        precos, resumo, falhas_c = comparar_cache(tuple(ativos[s] for s in escolha))
+        if precos is None:
+            st.error("Não consegui baixar os ativos agora. Tente de novo em alguns minutos.")
+        else:
+            janela = st.radio("Período", [30, 90, 180, 365], index=1, horizontal=True, format_func=lambda d: f"{d} dias")
+            recorte = precos[precos.index >= precos.index[-1] - pd.Timedelta(days=janela)].dropna()
+            if len(recorte) < 24:
+                st.warning("Esses ativos não têm histórico em comum neste período.")
+            else:
+                base100 = recorte / recorte.iloc[0] * 100
+                fig_c, ax_c = plt.subplots(figsize=(10, 4))
+                for col in base100.columns:
+                    ax_c.plot(base100.index, base100[col].values, lw=1.6, label=col[:-4])
+                ax_c.axhline(100, color="gray", lw=0.8, ls="--")
+                ax_c.set_ylabel("preço (início = 100)")
+                ax_c.legend()
+                fig_c.tight_layout()
+                st.pyplot(fig_c)
+                st.caption("Todos começam em 100. Quem termina acima de 100 subiu no período, quem termina abaixo caiu.")
+
+            exibir_c = resumo.copy()
+            exibir_c["Volatilidade"] = exibir_c["nivel"].map({"baixa": "🟢 baixa", "média": "🟠 média", "alta": "🔴 alta"})
+            exibir_c = exibir_c[["Ativo", "Volatilidade", "x o normal", "Preço (US$)", "Var. 7d (%)", "Var. 30d (%)"]]
+            st.dataframe(exibir_c, hide_index=True,
+                         column_config={"x o normal": st.column_config.NumberColumn(format="%.2f"),
+                                        "Preço (US$)": st.column_config.NumberColumn(format="%.4g"),
+                                        "Var. 7d (%)": st.column_config.NumberColumn(format="%.1f"),
+                                        "Var. 30d (%)": st.column_config.NumberColumn(format="%.1f")})
+
+            diarios = precos.resample("1D").last().pct_change().tail(90).dropna()
+            if len(diarios) >= 20:
+                corr = diarios.corr()
+                fig_k, ax_k = plt.subplots(figsize=(4.8, 3.6))
+                img = ax_k.imshow(corr.values, cmap="RdYlGn", vmin=-1, vmax=1)
+                nomes = [s[:-4] for s in corr.columns]
+                ax_k.set_xticks(range(len(nomes)))
+                ax_k.set_xticklabels(nomes)
+                ax_k.set_yticks(range(len(nomes)))
+                ax_k.set_yticklabels(nomes)
+                for i in range(len(nomes)):
+                    for j in range(len(nomes)):
+                        ax_k.text(j, i, f"{corr.values[i, j]:.2f}", ha="center", va="center", fontsize=9,
+                                 color="white" if abs(corr.values[i, j]) > 0.6 else "black")
+                fig_k.colorbar(img, ax=ax_k)
+                fig_k.tight_layout()
+                st.markdown("**Correlação das variações diárias (últimos 90 dias)**")
+                st.pyplot(fig_k)
+                st.caption("Perto de 1 = os ativos sobem e caem juntos (pouca diversificação). Perto de 0 = andam de forma "
+                           "independente. Negativo = tendem a andar em sentidos opostos. Descreve o passado recente.")
+            if falhas_c:
+                st.caption(f"Não carregaram: {', '.join(sorted(s[:-4] for s in falhas_c))}.")
+
+# ---------------------------------------------------------------------------
 # Aba MERCADO
 # ---------------------------------------------------------------------------
 with aba_mercado:
@@ -389,6 +492,11 @@ with aba_mercado:
             m1.metric("Ativos analisados", len(tabela))
             m2.metric("Em volatilidade alta", int((tabela["nivel"] == "alta").sum()))
             m3.metric("Em volatilidade baixa", int((tabela["nivel"] == "baixa").sum()))
+            parte_alta = float((tabela["nivel"] == "alta").mean() * 100)
+            clima = " Mercado mais agitado que o normal." if parte_alta >= 50 else (
+                " Mercado mais calmo que o normal." if parte_alta <= 15 else "")
+            st.markdown(f"**Pulso do mercado:** {parte_alta:.0f}% dos ativos analisados estão em volatilidade alta. "
+                        f"Num dia típico seria perto de 33%.{clima}")
             mais = ", ".join(tabela["Ativo"].head(5))
             st.markdown(f"**Mais agitados agora (em relação ao normal de cada um):** {mais}")
 

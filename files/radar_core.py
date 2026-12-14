@@ -409,7 +409,11 @@ def baixar_recentes(symbol, dias=365):
 
 def volatilidade_resumo(symbol, dias=365):
     """Volatilidade de agora comparada com o último ano do próprio ativo."""
-    df = baixar_recentes(symbol, dias)
+    return resumo_vol_df(baixar_recentes(symbol, dias))
+
+
+def resumo_vol_df(df):
+    """Mesma conta, a partir de candles já baixados."""
     if len(df) < 24 * 120:        # menos de 120 dias de histórico
         return None
     a = (atr(df) / df["close"]).dropna()
@@ -480,3 +484,39 @@ def ritmo_semana(df, dias=365, fuso_h=-3):
     mapa = t.pivot_table(index="dia", columns="hora", values="mov", aggfunc="mean")
     mapa = mapa.reindex(index=range(7), columns=range(24))
     return mapa / np.nanmean(mapa.values)
+
+
+# ---------------------------------------------------------------------------
+# COMPARADOR DE ATIVOS E CALENDÁRIO DE NÍVEIS
+# ---------------------------------------------------------------------------
+def comparar(simbolos, dias=365):
+    """Preços de 1h dos ativos escolhidos e um resumo de cada um. Devolve (preços, resumo, falhas)."""
+    series, falhas = {}, []
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futuros = {ex.submit(baixar_recentes, s, dias): s for s in simbolos}
+        for fut in as_completed(futuros):
+            s = futuros[fut]
+            try:
+                series[s] = fut.result()
+            except Exception:
+                falhas.append(s)
+    ordem = [s for s in simbolos if s in series]
+    if len(ordem) < 2:
+        return None, None, falhas
+    precos = pd.concat({s: series[s]["close"] for s in ordem}, axis=1)
+    linhas = []
+    for s in ordem:
+        c = series[s]["close"]
+        r = resumo_vol_df(series[s]) or {}
+        linhas.append({"Ativo": s[:-4], "Preço (US$)": float(c.iloc[-1]),
+                       "Var. 7d (%)": (c.iloc[-1] / c.iloc[-1 - 24 * 7] - 1) * 100 if len(c) > 24 * 7 else np.nan,
+                       "Var. 30d (%)": (c.iloc[-1] / c.iloc[-1 - 24 * 30] - 1) * 100 if len(c) > 24 * 30 else np.nan,
+                       "nivel": r.get("nivel"), "x o normal": r.get("x o normal", np.nan)})
+    return precos, pd.DataFrame(linhas), falhas
+
+
+def faixa_niveis(feats, cortes, dias=120):
+    """Nível de volatilidade (0 = baixa, 1 = média, 2 = alta) de cada um dos últimos 'dias' dias."""
+    diario = feats["atr_rel"].resample("1D").mean().dropna().tail(dias)
+    nivel = np.where(diario.values < cortes[0], 0, np.where(diario.values < cortes[1], 1, 2))
+    return diario.index, nivel
