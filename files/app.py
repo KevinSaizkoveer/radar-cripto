@@ -3,7 +3,7 @@ Radar de Situações Parecidas - painel de risco para criptoativos.
 Rodar localmente:  streamlit run app.py
 """
 import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
+from matplotlib.patches import Patch
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -84,29 +84,24 @@ def comparar_cache(simbolos):
     return rc.comparar(list(simbolos))
 
 
-def grafico_calendario(datas, niveis):
-    """Calendário de volatilidade: cada quadradinho é um dia (colunas = semanas)."""
-    primeira_segunda = (datas[0] - pd.Timedelta(days=datas[0].dayofweek)).normalize()
-    pos = [(d.normalize() - primeira_segunda).days for d in datas]
-    semanas = max(pos) // 7 + 1
-    grade = np.full((7, semanas), np.nan)
-    for p, v in zip(pos, niveis):
-        grade[p % 7, p // 7] = v
-    cmap = ListedColormap(["#2ecc71", "#f39c12", "#e74c3c"])
-    cmap.set_bad(alpha=0)
-    fig, ax = plt.subplots(figsize=(10, 2.3))
-    ax.imshow(np.ma.masked_invalid(grade), cmap=cmap, vmin=0, vmax=2, aspect="auto")
-    ax.set_yticks(range(7))
-    ax.set_yticklabels(["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"], fontsize=8)
-    marcas = list(range(0, semanas, 4))
-    ax.set_xticks(marcas)
-    ax.set_xticklabels([f"{(primeira_segunda + pd.Timedelta(days=7 * w)):%d/%m}" for w in marcas], fontsize=8)
-    ax.set_xticks([x - 0.5 for x in range(semanas + 1)], minor=True)
-    ax.set_yticks([y - 0.5 for y in range(8)], minor=True)
-    ax.grid(which="minor", color="white", linewidth=1.5)
-    ax.tick_params(which="minor", length=0)
-    for lado in ax.spines.values():
-        lado.set_visible(False)
+def grafico_barras_dias(diario, cortes):
+    """Uma barra por dia: altura = volatilidade média do dia, cor = nível (baixa, média, alta)."""
+    valores = diario.values * 100
+    q1, q2 = [q * 100 for q in cortes]
+    cores = np.where(valores < q1, "#2ecc71", np.where(valores < q2, "#f39c12", "#e74c3c"))
+    fig, ax = plt.subplots(figsize=(10, 3.2))
+    ax.bar(diario.index, valores, color=cores, width=0.85)
+    ax.bar(diario.index[-1:], valores[-1:], color=cores[-1:], width=0.85, edgecolor="black", linewidth=1.5)
+    ax.axhline(q1, color="gray", lw=0.9, ls="--")
+    ax.axhline(q2, color="gray", lw=0.9, ls="--")
+    ax.set_ylabel("volatilidade (% por hora)")
+    ax.annotate("hoje", (diario.index[-1], valores[-1]), textcoords="offset points", xytext=(0, 6),
+                ha="center", fontsize=9)
+    ax.legend(handles=[Patch(color="#2ecc71", label="baixa"), Patch(color="#f39c12", label="média"),
+                       Patch(color="#e74c3c", label="alta")], loc="upper left", ncol=3, fontsize=8, frameon=False)
+    ax.margins(x=0.01)
+    for lado in ("top", "right"):
+        ax.spines[lado].set_visible(False)
     fig.tight_layout()
     return fig
 
@@ -222,10 +217,12 @@ with aba_hoje:
         unsafe_allow_html=True)
     st.caption(f"Hoje {sigla} está mais agitado que {percentil:.0f}% da história dele. "
                f"Há {dias_nivel} dia{'s' if dias_nivel != 1 else ''} seguido{'s' if dias_nivel != 1 else ''} em volatilidade {nivel_vol}.")
-    st.markdown("**Os últimos 4 meses, dia a dia**")
-    datas_f, niveis_f = rc.faixa_niveis(feats, cortes)
-    st.pyplot(grafico_calendario(datas_f, niveis_f))
-    st.caption("Cada quadradinho é um dia: verde = volatilidade baixa, laranja = média, vermelha = alta.")
+    st.markdown("**Volatilidade dia a dia**")
+    dias_barras = st.radio("Dias no gráfico de barras", [60, 120, 180], index=1, horizontal=True,
+                           format_func=lambda d: f"{d} dias")
+    st.pyplot(grafico_barras_dias(rc.volatilidade_diaria(feats, dias_barras), cortes))
+    st.caption("Cada barra é um dia: a altura é a volatilidade média do dia e a cor é o nível (verde = baixa, "
+               "laranja = média, vermelha = alta). As linhas tracejadas separam os níveis. A barra com borda preta é hoje.")
     with st.expander("Ver todos os níveis"):
         st.dataframe(por_vol)
         st.caption("Movimento real médio (%, em módulo) conforme o nível de volatilidade no dia do teste. "

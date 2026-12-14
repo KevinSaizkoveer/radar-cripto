@@ -520,3 +520,8 @@ def faixa_niveis(feats, cortes, dias=120):
     diario = feats["atr_rel"].resample("1D").mean().dropna().tail(dias)
     nivel = np.where(diario.values < cortes[0], 0, np.where(diario.values < cortes[1], 1, 2))
     return diario.index, nivel
+
+
+def volatilidade_diaria(feats, dias=120):
+    """Volatilidade média de cada um dos últimos 'dias' dias (fração por hora)."""
+    return feats["atr_rel"].resample("1D").mean().dropna().tail(dias)
