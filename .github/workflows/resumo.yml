@@ -1,0 +1,24 @@
+name: Resumo diário
+
+on:
+  schedule:
+    - cron: "7 11 * * *"       # todo dia às 11:07 UTC, ou seja, 08:07 em Brasília
+  workflow_dispatch:           # permite rodar na mão, pela aba Actions
+
+permissions:
+  contents: read
+
+jobs:
+  resumo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar bibliotecas
+        run: pip install pandas numpy requests
+      - name: Enviar o resumo
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python files/resumo_diario.py
