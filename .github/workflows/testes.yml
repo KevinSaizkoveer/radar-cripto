@@ -1,0 +1,28 @@
+name: Testes
+
+on:
+  push:
+    paths:
+      - "files/*.py"
+      - ".github/workflows/testes.yml"
+  pull_request:
+    paths:
+      - "files/*.py"
+  workflow_dispatch:           # permite rodar na mão, pela aba Actions
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar bibliotecas
+        run: pip install pandas numpy requests scipy
+      - name: Rodar os testes
+        working-directory: files
+        run: python -m unittest test_radar -v
