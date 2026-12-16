@@ -142,6 +142,51 @@ class TestCorrelacaoParcial(unittest.TestCase):
         self.assertGreater(rc.parcial(w, y, z), 0.5)
 
 
+class TestPlacarRigoroso(unittest.TestCase):
+    @staticmethod
+    def _live(n=400, relacao=True, seed=5):
+        rng = np.random.default_rng(seed)
+        datas = pd.date_range("2026-01-01", periods=n, freq="6h", tz="UTC")
+        atr = np.exp(rng.normal(-5, 0.4, n))
+        dados = {"data": datas, "atr_rel": atr}
+        for nome in rc.HORIZONTES:
+            ruido = np.exp(rng.normal(0, 0.5, n))
+            dados[f"amp_radar_{nome}"] = atr * 3
+            dados[f"amp_real_{nome}"] = (atr * 3 * ruido) if relacao else np.exp(rng.normal(-3, 0.5, n))
+        return pd.DataFrame(dados)
+
+    def test_amostra_independente_respeita_o_espaco(self):
+        live = self._live(80)
+        ind = rc.amostra_independente(live, 24)
+        horas = ind["data"].diff().dropna().dt.total_seconds() / 3600
+        self.assertTrue((horas >= 24).all())
+        self.assertEqual(len(ind), 20)          # 80 leituras a cada 6h = 20 dias
+
+    def test_ic_cobre_zero_no_ruido_e_nao_cobre_com_sinal(self):
+        rng = np.random.default_rng(2)
+        x = rng.normal(size=150)
+        r, baixo, alto, n = rc.correlacao_com_ic(x, rng.normal(size=150))
+        self.assertLess(baixo, 0)
+        self.assertGreater(alto, 0)
+        r, baixo, alto, n = rc.correlacao_com_ic(x, x + 0.5 * rng.normal(size=150))
+        self.assertGreater(baixo, 0.5)
+        self.assertEqual(rc.correlacao_com_ic(x, x + 0.5)[0], rc.correlacao_com_ic(x, x + 0.5)[0])   # determinístico
+
+    def test_poucos_dados_nao_conclui(self):
+        tabela, indep = rc.placar_rigoroso(self._live(24))
+        self.assertTrue(tabela.loc["24h", "Situação"].startswith(("Poucos dados", "Em andamento")))
+        self.assertLess(indep["24h"], rc.META_INDEPENDENTES)
+
+    def test_confirma_quando_ha_relacao_e_dados_suficientes(self):
+        tabela, indep = rc.placar_rigoroso(self._live(400, relacao=True))
+        self.assertGreaterEqual(indep["24h"], rc.META_INDEPENDENTES)
+        self.assertEqual(tabela.loc["24h", "Situação"], "✅ Risco confirmado")
+
+    def test_nao_confirma_sem_relacao(self):
+        tabela, _ = rc.placar_rigoroso(self._live(400, relacao=False))
+        self.assertNotEqual(tabela.loc["24h", "Situação"], "✅ Risco confirmado")
+
+
 class TestRegistrador(unittest.TestCase):
     def test_registra_sem_duplicar_e_confere_prazos(self):
         df = rc.dados_demo(24 * 365 * 3)

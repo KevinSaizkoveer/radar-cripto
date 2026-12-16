@@ -29,7 +29,7 @@ def linha_ativo(symbol):
 
 
 def andamento_placar():
-    """Quantas leituras do placar ao vivo já foram conferidas no prazo de 24h (meta: 100)."""
+    """Quantas leituras independentes de 24h o placar ao vivo já tem (meta: rc.META_INDEPENDENTES)."""
     arq = rc.PASTA / "placar_ao_vivo.csv"
     if not arq.exists():
         return None
@@ -37,12 +37,15 @@ def andamento_placar():
     if "symbol" not in live.columns:
         live.insert(1, "symbol", "BTCUSDT")
     live["symbol"] = live["symbol"].fillna("BTCUSDT")
+    live["data"] = pd.to_datetime(live["data"], utc=True)
     partes = []
     for s in ("BTCUSDT", "ETHUSDT"):
-        g = live[live["symbol"] == s]
-        if len(g):
-            partes.append(f"{s[:-4]} {int(g['amp_real_24h'].notna().sum())}")
-    return ("Placar ao vivo (meta: 100 conferências em 24h): " + " · ".join(partes)) if partes else None
+        g = live[(live["symbol"] == s)].dropna(subset=["amp_real_24h"])
+        if len(live[live["symbol"] == s]):
+            partes.append(f"{s[:-4]} {len(rc.amostra_independente(g, 24)) if len(g) else 0}")
+    if not partes:
+        return None
+    return f"Placar ao vivo (leituras independentes em 24h, meta {rc.META_INDEPENDENTES}): " + " · ".join(partes)
 
 
 def montar_mensagem():

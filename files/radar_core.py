@@ -525,3 +525,84 @@ def faixa_niveis(feats, cortes, dias=120):
 def volatilidade_diaria(feats, dias=120):
     """Volatilidade média de cada um dos últimos 'dias' dias (fração por hora)."""
     return feats["atr_rel"].resample("1D").mean().dropna().tail(dias)
+
+
+# ---------------------------------------------------------------------------
+# AVALIAÇÃO RIGOROSA DO PLACAR AO VIVO
+# ---------------------------------------------------------------------------
+META_INDEPENDENTES = 30      # leituras independentes por ativo e prazo para a avaliação final
+
+
+def amostra_independente(live, horas):
+    """Mantém uma leitura a cada 'horas' horas (ou mais), para que as conferências não se sobreponham."""
+    escolhidos, ultimo = [], None
+    for i, row in live.sort_values("data").iterrows():
+        if ultimo is None or (row["data"] - ultimo) >= pd.Timedelta(hours=horas):
+            escolhidos.append(i)
+            ultimo = row["data"]
+    return live.loc[escolhidos]
+
+
+def correlacao_com_ic(x, y, rodadas=2000, semente=0):
+    """Correlação por ranking com intervalo de confiança de 95% (bootstrap). Devolve (r, baixo, alto, n) ou None."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    ok = ~(np.isnan(x) | np.isnan(y))
+    x, y = x[ok], y[ok]
+    n = len(x)
+    if n < 8:
+        return None
+    rx, ry = pd.Series(x).rank().values, pd.Series(y).rank().values
+    if rx.std() == 0 or ry.std() == 0:
+        return None
+    r = float(np.corrcoef(rx, ry)[0, 1])
+    ix = np.random.default_rng(semente).integers(0, n, (rodadas, n))
+    a, b = rx[ix], ry[ix]
+    a = a - a.mean(1, keepdims=True)
+    b = b - b.mean(1, keepdims=True)
+    den = np.sqrt((a * a).sum(1) * (b * b).sum(1))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rb = (a * b).sum(1) / den
+    baixo, alto = np.nanpercentile(rb, [2.5, 97.5])
+    return r, float(baixo), float(alto), n
+
+
+def _texto_ic(res):
+    if res is None:
+        return "—"
+    r, baixo, alto, _ = res
+    f = lambda v: f"{v:.2f}".replace(".", ",")
+    return f"{f(r)} ({f(baixo)} a {f(alto)})"
+
+
+def placar_rigoroso(live):
+    """Correlação ao vivo entre o risco previsto (ATR e Radar) e o movimento real, só com leituras independentes.
+    Critério definido antes dos resultados: o risco 'funciona' se a correlação do ATR for positiva e o intervalo
+    de 95% não incluir zero, com pelo menos META_INDEPENDENTES leituras independentes."""
+    linhas, independentes = [], {}
+    for nome, h in HORIZONTES.items():
+        g = live.dropna(subset=[f"amp_real_{nome}"])
+        ind = amostra_independente(g, h) if len(g) else g
+        n = len(ind)
+        independentes[nome] = n
+        if n:
+            atr_res = correlacao_com_ic(ind["atr_rel"], ind[f"amp_real_{nome}"])
+            rad_res = correlacao_com_ic(ind[f"amp_radar_{nome}"], ind[f"amp_real_{nome}"])
+        else:
+            atr_res = rad_res = None
+        if atr_res is None:
+            situacao = f"Poucos dados ({n} de {META_INDEPENDENTES})"
+        else:
+            _, baixo, alto, _ = atr_res
+            if n < META_INDEPENDENTES:
+                dica = " (indício positivo)" if baixo > 0 else (" (indício negativo)" if alto < 0 else "")
+                situacao = f"Em andamento ({n} de {META_INDEPENDENTES}){dica}"
+            elif baixo > 0:
+                situacao = "✅ Risco confirmado"
+            elif alto < 0:
+                situacao = "❌ Relação negativa"
+            else:
+                situacao = "⚠️ Inconclusivo"
+        linhas.append({"Prazo": nome, "Leituras independentes": n,
+                       "ATR: correlação (IC 95%)": _texto_ic(atr_res),
+                       "Radar: correlação (IC 95%)": _texto_ic(rad_res), "Situação": situacao})
+    return pd.DataFrame(linhas).set_index("Prazo"), independentes

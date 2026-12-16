@@ -94,6 +94,11 @@ def varredura_cache(n):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
+def rigoroso(symbol):
+    return rc.placar_rigoroso(carregar_ao_vivo(symbol))
+
+
+@st.cache_data(ttl=600, show_spinner=False)
 def carregar_ao_vivo(symbol):
     arquivo = rc.PASTA / "placar_ao_vivo.csv"
     if not arquivo.exists():
@@ -505,13 +510,25 @@ with aba_placar:
         st.caption(f"{len(live)} leituras registradas, de {live['data'].min():%d/%m/%Y %H:%M} até "
                    f"{live['data'].max():%d/%m/%Y %H:%M} UTC. "
                    f"Já conferidas: {conferidas['4h']} (4h), {conferidas['24h']} (24h), {conferidas['7d']} (7d).")
-        st.markdown("Movimento real médio (%) conforme o nível de risco previsto no momento da leitura. "
-                    "Se o risco funciona, 'alto' deve ficar acima de 'baixo'.")
-        for nome, tabela in rc.avaliar_ao_vivo(live).items():
-            st.markdown(f"**Prazo de {nome}**")
-            st.dataframe(tabela)
-        st.caption("Com poucas leituras, os números oscilam muito. Só vale como evidência com 100 ou mais "
-                   "leituras conferidas por prazo (e as de 7 dias demoram mais para amadurecer).")
+        tabela_rig, indep = rigoroso(symbol)
+        st.markdown("**Avaliação rigorosa (só leituras independentes)**")
+        st.progress(min(indep["24h"] / rc.META_INDEPENDENTES, 1.0),
+                    text=f"Rumo à avaliação final: {indep['24h']} de {rc.META_INDEPENDENTES} leituras independentes em 24h")
+        st.dataframe(tabela_rig)
+        st.caption("Leituras independentes: uma a cada 4h, 24h ou 7 dias (conforme o prazo), para que as conferências não "
+                   "se sobreponham. A correlação compara o risco previsto no momento da leitura com o movimento que de "
+                   "fato aconteceu; entre parênteses, o intervalo de confiança de 95%. Critério definido antes dos "
+                   f"resultados: o risco funciona se a correlação do ATR for positiva e o intervalo não incluir zero, com "
+                   f"pelo menos {rc.META_INDEPENDENTES} leituras independentes. O prazo de 7 dias é só informativo, porque "
+                   "leva semanas para juntar dados.")
+        with st.expander("Ver as tabelas por nível (detalhe)"):
+            st.markdown("Movimento real médio (%) conforme o nível de risco previsto no momento da leitura. "
+                        "Se o risco funciona, 'alto' deve ficar acima de 'baixo'. Todas as leituras entram aqui, "
+                        "inclusive as que se sobrepõem, então os números são só ilustrativos.")
+            for nome, tabela in rc.avaliar_ao_vivo(live).items():
+                st.markdown(f"**Prazo de {nome}**")
+                st.dataframe(tabela)
+            st.caption("Enquanto não houver leituras em 'baixo', não dá para comparar 'alto' com 'baixo'.")
         with st.expander("Ver as últimas leituras"):
             recentes = live.tail(20).iloc[::-1].copy()
             for col in recentes.columns:
@@ -666,6 +683,8 @@ condições de agora. Não indica compra nem venda e não prevê a direção do 
 - Notícias e eventos inesperados não entram nos indicadores.
 - Boa parte do sinal de risco vem da persistência da volatilidade, um efeito conhecido: períodos agitados tendem a continuar agitados.
 - O placar ao vivo (previsões conferidas com dados novos) ainda está em construção, e é ele que dará a evidência fora da amostra.
+  Critério definido antes dos resultados: o risco "funciona" se a correlação ao vivo entre o ATR e o movimento real for positiva e o
+  intervalo de confiança de 95% não incluir zero, com pelo menos 30 leituras independentes (uma a cada 24h) por ativo.
 
 **Aviso legal.** Este conteúdo é informativo. Não é recomendação de investimento, consultoria financeira nem oferta de
 compra ou venda. Criptoativos são de alto risco e podem gerar perda total do valor investido. As decisões são de
