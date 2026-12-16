@@ -606,3 +606,38 @@ def placar_rigoroso(live):
                        "ATR: correlação (IC 95%)": _texto_ic(atr_res),
                        "Radar: correlação (IC 95%)": _texto_ic(rad_res), "Situação": situacao})
     return pd.DataFrame(linhas).set_index("Prazo"), independentes
+
+
+# ---------------------------------------------------------------------------
+# UTILIDADE PRÁTICA: reduzir a posição quando a volatilidade sobe
+# ---------------------------------------------------------------------------
+def _metricas_carteira(r, expo=None):
+    curva = (1 + r).cumprod()
+    anos = len(r) / (24 * 365)
+    anual = curva.iloc[-1] ** (1 / anos) - 1
+    vol = r.std() * np.sqrt(24 * 365)
+    return {"Retorno total (%)": (curva.iloc[-1] - 1) * 100, "Retorno anualizado (%)": anual * 100,
+            "Volatilidade anual (%)": vol * 100, "Pior queda (%)": (curva / curva.cummax() - 1).min() * 100,
+            "Retorno por unidade de risco": anual / vol if vol else np.nan,
+            "Posição média (%)": 100.0 if expo is None else float(expo.mean() * 100)}
+
+
+def gestao_por_volatilidade(df, taxa=0.001, piso=0.25, teto=1.0, dias_minimos=180):
+    """Simulação histórica: manter a posição cheia quando a volatilidade está normal e reduzi-la (até 'piso')
+    quando sobe. Nunca alavanca (teto 1,0). A posição de cada dia só usa dados dos dias anteriores.
+    Custo: 'taxa' (0,1% = 0,001) sobre o que for negociado a cada mudança de posição.
+    Devolve (curvas, resumo)."""
+    c = df["close"]
+    ret = c.pct_change().fillna(0.0)
+    atr_dia = (atr(df) / c).resample("1D").mean()
+    normal = atr_dia.expanding(min_periods=dias_minimos).median()       # "o normal" conhecido até o dia
+    expo_dia = (normal / atr_dia).clip(piso, teto).shift(1)             # decidida ao fim do dia, vale no seguinte
+    expo = pd.Series(expo_dia.reindex(c.index.normalize()).values, index=c.index).dropna()
+    ret = ret.loc[expo.index]
+    giro = expo.diff().abs().fillna(0.0)
+    gestao = expo * ret - giro * taxa
+    curvas = pd.DataFrame({"Comprar e segurar": (1 + ret).cumprod(), "Gestão por volatilidade": (1 + gestao).cumprod(),
+                           "Posição": expo})
+    resumo = pd.DataFrame({"Comprar e segurar": _metricas_carteira(ret),
+                           "Gestão por volatilidade": _metricas_carteira(gestao, expo)})
+    return curvas, resumo

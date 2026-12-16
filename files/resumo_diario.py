@@ -45,7 +45,11 @@ def andamento_placar():
             partes.append(f"{s[:-4]} {len(rc.amostra_independente(g, 24)) if len(g) else 0}")
     if not partes:
         return None
-    return f"Placar ao vivo (leituras independentes em 24h, meta {rc.META_INDEPENDENTES}): " + " · ".join(partes)
+    texto = f"Placar ao vivo (leituras independentes em 24h, meta {rc.META_INDEPENDENTES}): " + " · ".join(partes)
+    atraso_h = (pd.Timestamp.now(tz="UTC") - live["data"].max()).total_seconds() / 3600
+    if atraso_h > 13:
+        texto += f"\n⚠️ O registro do placar parece parado: a última leitura foi há {atraso_h:.0f} horas. Veja a aba Actions do GitHub."
+    return texto
 
 
 def montar_mensagem():

@@ -131,6 +131,36 @@ class TestNiveisDeVolatilidade(unittest.TestCase):
         self.assertGreaterEqual(n, 1)
 
 
+class TestGestaoPorVolatilidade(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.df = serie_com_volatilidade_persistente(24 * 365 * 4)
+
+    def test_posicao_dentro_dos_limites_e_sem_alavancagem(self):
+        curvas, _ = rc.gestao_por_volatilidade(self.df, piso=0.25)
+        self.assertTrue(curvas["Posição"].between(0.25, 1.0).all())
+
+    def test_sem_olhar_o_futuro(self):
+        """A posição de cada hora não pode mudar quando chegam dados novos."""
+        curvas_cheia, _ = rc.gestao_por_volatilidade(self.df)
+        corte = self.df.index[24 * 365 * 3]
+        curvas_parcial, _ = rc.gestao_por_volatilidade(self.df[self.df.index <= corte])
+        comum = curvas_parcial.index
+        pd.testing.assert_series_equal(curvas_cheia.loc[comum, "Posição"], curvas_parcial["Posição"], check_exact=False, rtol=1e-9)
+
+    def test_piso_igual_ao_teto_vira_comprar_e_segurar_menos_custo_inicial(self):
+        curvas, resumo = rc.gestao_por_volatilidade(self.df, piso=1.0, taxa=0.0)
+        pd.testing.assert_series_equal(curvas["Gestão por volatilidade"], curvas["Comprar e segurar"],
+                                       check_names=False, check_exact=False, rtol=1e-9)
+
+    def test_reduz_risco_quando_a_volatilidade_e_persistente(self):
+        _, resumo = rc.gestao_por_volatilidade(self.df, piso=0.25)
+        self.assertLess(resumo.loc["Volatilidade anual (%)", "Gestão por volatilidade"],
+                        resumo.loc["Volatilidade anual (%)", "Comprar e segurar"])
+        self.assertGreaterEqual(resumo.loc["Pior queda (%)", "Gestão por volatilidade"],
+                                resumo.loc["Pior queda (%)", "Comprar e segurar"] - 1e-9)
+
+
 class TestCorrelacaoParcial(unittest.TestCase):
     def test_parcial(self):
         rng = np.random.default_rng(0)

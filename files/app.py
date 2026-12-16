@@ -93,6 +93,12 @@ def varredura_cache(n):
     return rc.varredura(n)
 
 
+@st.cache_data(ttl=3600, max_entries=8, show_spinner="Simulando...")
+def simulacao(symbol, piso):
+    df_s, _, _ = dados_e_features(symbol)
+    return rc.gestao_por_volatilidade(df_s, piso=piso)
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def rigoroso(symbol):
     return rc.placar_rigoroso(carregar_ao_vivo(symbol))
@@ -510,6 +516,10 @@ with aba_placar:
         st.caption(f"{len(live)} leituras registradas, de {live['data'].min():%d/%m/%Y %H:%M} até "
                    f"{live['data'].max():%d/%m/%Y %H:%M} UTC. "
                    f"Já conferidas: {conferidas['4h']} (4h), {conferidas['24h']} (24h), {conferidas['7d']} (7d).")
+        atraso_h = (pd.Timestamp.now(tz="UTC") - pd.to_datetime(live["data"].max(), utc=True)).total_seconds() / 3600
+        if atraso_h > 13:
+            st.warning(f"O registro automático parece parado: a última leitura foi há {atraso_h:.0f} horas "
+                       "(o normal é uma a cada 6 horas). Veja a aba Actions do GitHub.")
         tabela_rig, indep = rigoroso(symbol)
         st.markdown("**Avaliação rigorosa (só leituras independentes)**")
         st.progress(min(indep["24h"] / rc.META_INDEPENDENTES, 1.0),
@@ -538,6 +548,37 @@ with aba_placar:
             st.dataframe(recentes, hide_index=True)
             st.caption("Colunas amp_* e atr_rel em %. 'amp_radar' é o movimento previsto; 'amp_real' é o que aconteceu "
                        "(— enquanto o prazo não venceu).")
+
+    st.divider()
+    st.subheader("Na prática: reduzir a posição quando o risco sobe")
+    st.markdown("O painel não prevê o preço, mas mede o risco. Uma forma de usar isso é **diminuir a posição quando a volatilidade "
+                "sobe** e mantê-la cheia quando está normal. Abaixo, uma simulação com o histórico deste ativo. "
+                "A posição de cada dia usa só dados dos dias anteriores, e nunca há alavancagem.")
+    piso_pct = st.slider("Posição mínima quando a volatilidade está muito alta", 0, 75, 25, step=5, format="%d%%")
+    curvas_s, resumo_s = simulacao(symbol, piso_pct / 100)
+    fig_s, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(10, 5.6), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+    for nome_c, cor_c in (("Comprar e segurar", "#7f8c8d"), ("Gestão por volatilidade", "#16C6A8")):
+        ax_a.plot(curvas_s.index, curvas_s[nome_c].values, label=nome_c, color=cor_c, lw=1.5)
+        queda_c = curvas_s[nome_c] / curvas_s[nome_c].cummax() - 1
+        ax_b.plot(queda_c.index, queda_c.values * 100, color=cor_c, lw=1.1)
+    ax_a.set_yscale("log")
+    ax_a.set_ylabel("valor de R$ 1 (escala log)")
+    ax_a.legend(frameon=False)
+    ax_b.set_ylabel("queda desde o topo (%)")
+    fig_s.tight_layout()
+    st.pyplot(fig_s)
+    tabela_s = pd.DataFrame({col_s: [num(resumo_s.loc[lin_s, col_s], 2 if "unidade" in lin_s else 1) for lin_s in resumo_s.index]
+                             for col_s in resumo_s.columns}, index=resumo_s.index)
+    st.dataframe(tabela_s)
+    bh, gv = resumo_s["Comprar e segurar"], resumo_s["Gestão por volatilidade"]
+    st.markdown(f"**Neste ativo, na simulação:** a pior queda foi de {pct(bh['Pior queda (%)'])} para {pct(gv['Pior queda (%)'])}, "
+                f"a volatilidade anual de {pct(bh['Volatilidade anual (%)'])} para {pct(gv['Volatilidade anual (%)'])} e o retorno "
+                f"anualizado de {pct(bh['Retorno anualizado (%)'])} para {pct(gv['Retorno anualizado (%)'])}. "
+                f"A posição média ficou em {pct(gv['Posição média (%)'], 0)}.")
+    st.caption("Simulação histórica com custo de 0,1% sobre cada mudança de posição. Não considera impostos, spreads, liquidez "
+               "nem a possibilidade de o passado não se repetir, e o resultado varia muito de ativo para ativo. "
+               "Reduzir a posição costuma diminuir a queda e o risco, mas pode ganhar menos em altas fortes. "
+               "É um exercício de gestão de risco, não uma recomendação.")
 
 # ---------------------------------------------------------------------------
 # Aba COMPARAR
