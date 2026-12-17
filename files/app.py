@@ -99,6 +99,12 @@ def simulacao(symbol, piso):
     return rc.gestao_por_volatilidade(df_s, piso=piso)
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def carregar_validacao_ampla():
+    arquivo = rc.PASTA / "validacao_ampla.csv"
+    return pd.read_csv(arquivo) if arquivo.exists() else None
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def rigoroso(symbol):
     return rc.placar_rigoroso(carregar_ao_vivo(symbol))
@@ -693,6 +699,42 @@ with aba_mercado:
             if falhas:
                 st.caption(f"Não entraram (histórico curto ou falha na Binance): {', '.join(sorted(falhas))}.")
 
+with aba_mercado:
+    st.divider()
+    st.subheader("Isso vale para o mercado em geral? Validação nos 30 maiores ativos")
+    va = carregar_validacao_ampla()
+    if va is None or va.empty:
+        st.info("A validação ampla ainda não rodou. No GitHub, aba Actions, escolha 'Validação ampla' e clique em Run workflow. "
+                "Leva de 10 a 20 minutos e depois o resultado aparece aqui.")
+    else:
+        resumo_va = rc.resumo_validacao_ampla(va)
+        r24 = resumo_va["24h"]
+        v1, v2, v3 = st.columns(3)
+        v1.metric("Ativos validados", resumo_va["n"])
+        v2.metric("Correlação mediana em 24h", num(r24["mediana"], 2))
+        v3.metric("Ativos em que a volatilidade 'separa bem' (24h)", f"{num(r24['separa_bem'], 0)}%")
+        st.markdown(f"**Em {num(r24['separa_bem'], 0)}% dos ativos a volatilidade recente separa bem os dias calmos dos agitados no "
+                    f"prazo de 24h, e em {num(r24['nao_separa'], 0)}% ela não separa** (correlação abaixo de 0,05). "
+                    f"Em 4h, a mediana é {num(resumo_va['4h']['mediana'], 2)}; em 7 dias, {num(resumo_va['7d']['mediana'], 2)}.")
+        ordenado = va.sort_values("corr_24h")
+        cores_va = ["#2ecc71" if v >= 0.15 else ("#f39c12" if v >= 0.05 else "#e74c3c") for v in ordenado["corr_24h"]]
+        fig_v, ax_v = plt.subplots(figsize=(10, max(3.5, 0.28 * len(ordenado))))
+        ax_v.barh(ordenado["Ativo"], ordenado["corr_24h"], color=cores_va)
+        ax_v.axvline(0.15, color=COR_TEXTO, lw=0.8, ls="--")
+        ax_v.set_xlabel("correlação entre a volatilidade e o movimento real em 24h (a linha tracejada marca 0,15)")
+        fig_v.tight_layout()
+        st.pyplot(fig_v)
+        mostrar = va[["Ativo", "Anos de histórico", "corr_4h", "corr_24h", "corr_7d", "razao_24h"]].rename(columns={
+            "corr_4h": "Correlação 4h", "corr_24h": "Correlação 24h", "corr_7d": "Correlação 7d",
+            "razao_24h": "Movimento em dia agitado ÷ calmo (24h)"})
+        st.dataframe(mostrar, hide_index=True,
+                     column_config={c_: st.column_config.NumberColumn(format="%.2f") for c_ in mostrar.columns if c_ not in ("Ativo",)})
+        st.caption(f"Validação rápida (só a volatilidade, uma leitura por dia, histórico completo de cada ativo), gerada em "
+                   f"{va['gerado_em'].iloc[0]} UTC. Verde = separa bem (a partir de 0,15), laranja = separa pouco, vermelho = não separa. "
+                   "Cuidados: os ativos são os 30 maiores por volume de hoje, então os que perderam relevância ao longo dos anos "
+                   "ficam de fora (viés de sobrevivência); as faixas usam a história inteira de cada ativo; e isto não testa o Radar, "
+                   "só a volatilidade.")
+
 # ---------------------------------------------------------------------------
 # Aba METODOLOGIA
 # ---------------------------------------------------------------------------
@@ -717,7 +759,8 @@ condições de agora. Não indica compra nem venda e não prevê a direção do 
   (correlação no BTC: 0,34, 0,27 e 0,16 contra 0,28, 0,22 e 0,12 do Radar, em 4h, 24h e 7 dias). No ETH, o Radar+ATR foi um
   pouco melhor em 7 dias (0,18 contra 0,14), um indício que o BTC não confirmou.
 - **Direção** (sobe ou cai): não superou o palpite bobo (sempre dizer a média histórica). Por isso o painel não indica direção.
-- Para os demais ativos, o painel usa uma validação rápida, só com a volatilidade (aba Placar).
+- Para os demais ativos, o painel usa uma validação rápida, só com a volatilidade (aba Placar). A aba Mercado mostra essa validação
+  nos 30 maiores ativos, para ver se o resultado vale além de BTC e ETH.
 
 **Limitações.**
 - O passado não garante o futuro, e criptoativos mudam de regime rápido.

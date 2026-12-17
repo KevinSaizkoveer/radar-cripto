@@ -641,3 +641,18 @@ def gestao_por_volatilidade(df, taxa=0.001, piso=0.25, teto=1.0, dias_minimos=18
     resumo = pd.DataFrame({"Comprar e segurar": _metricas_carteira(ret),
                            "Gestão por volatilidade": _metricas_carteira(gestao, expo)})
     return curvas, resumo
+
+
+# ---------------------------------------------------------------------------
+# VALIDAÇÃO AMPLA (30 maiores ativos)
+# ---------------------------------------------------------------------------
+def resumo_validacao_ampla(v):
+    """Resumo da validação ampla (uma linha por ativo): mediana das correlações e % de ativos em que a volatilidade
+    'separa bem' (correlação a partir de 0,15) ou 'não separa' (abaixo de 0,05), por prazo."""
+    saida = {"n": int(len(v))}
+    for nome in HORIZONTES:
+        col = f"corr_{nome}"
+        saida[nome] = {"mediana": float(v[col].median()),
+                       "separa_bem": float((v[col] >= 0.15).mean() * 100),
+                       "nao_separa": float((v[col] < 0.05).mean() * 100)}
+    return saida

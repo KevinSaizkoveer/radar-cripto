@@ -17,6 +17,7 @@ import alertar
 import radar_core as rc
 import registrar
 import resumo_diario
+import validacao_ampla
 
 
 def serie_com_volatilidade_persistente(horas=24 * 365 * 4, persistencia=0.995, seed=1):
@@ -159,6 +160,38 @@ class TestGestaoPorVolatilidade(unittest.TestCase):
                         resumo.loc["Volatilidade anual (%)", "Comprar e segurar"])
         self.assertGreaterEqual(resumo.loc["Pior queda (%)", "Gestão por volatilidade"],
                                 resumo.loc["Pior queda (%)", "Comprar e segurar"] - 1e-9)
+
+
+class TestValidacaoAmpla(unittest.TestCase):
+    def test_validar_ativo_e_resumo(self):
+        series = {"AAAUSDT": serie_com_volatilidade_persistente(24 * 365 * 3, seed=1),
+                  "BBBUSDT": serie_com_volatilidade_persistente(24 * 365 * 3, seed=2)}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(rc, "PASTA", Path(tmp)), \
+                mock.patch.object(validacao_ampla, "ARQ", Path(tmp) / "validacao_ampla.csv"), \
+                mock.patch.object(rc, "top_ativos", lambda n=30: [{"symbol": s} for s in list(series) + ["CCCUSDT", "DDDUSDT"]]), \
+                mock.patch.object(rc, "baixar_candles", lambda symbol, intervalo, inicio=None: self._baixar(series, symbol)):
+            validacao_ampla.main(n=4, workers=2)
+            tabela = pd.read_csv(Path(tmp) / "validacao_ampla.csv")
+        self.assertEqual(sorted(tabela["Ativo"]), ["AAA", "BBB"])            # CCC falhou e DDD tem histórico curto
+        self.assertTrue((tabela["corr_24h"] > 0.10).all())                  # volatilidade persistente: deve aparecer
+        self.assertIn("CCC", tabela["falharam"].iloc[0])
+        resumo = rc.resumo_validacao_ampla(tabela)
+        self.assertEqual(resumo["n"], 2)
+        self.assertEqual(resumo["24h"]["nao_separa"], 0.0)
+
+    @staticmethod
+    def _baixar(series, symbol):
+        if symbol == "CCCUSDT":
+            raise RuntimeError("falha de rede")
+        if symbol == "DDDUSDT":
+            return rc.dados_demo(24 * 60)                                    # só 60 dias de histórico
+        return series[symbol]
+
+    def test_resumo_separa_bem_e_nao_separa(self):
+        v = pd.DataFrame({"corr_4h": [0.3, 0.2, 0.0, 0.1], "corr_24h": [0.3, 0.14, 0.01, 0.2], "corr_7d": [0.1, 0.1, 0.0, 0.2]})
+        r = rc.resumo_validacao_ampla(v)
+        self.assertEqual(r["24h"]["separa_bem"], 50.0)
+        self.assertEqual(r["24h"]["nao_separa"], 25.0)
 
 
 class TestCorrelacaoParcial(unittest.TestCase):
