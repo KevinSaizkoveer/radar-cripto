@@ -1,0 +1,33 @@
+name: Validação ampla
+
+on:
+  workflow_dispatch:           # permite rodar na mão, pela aba Actions
+  schedule:
+    - cron: "30 3 1 * *"       # todo dia 1º do mês, às 03:30 UTC
+
+permissions:
+  contents: write
+
+concurrency:
+  group: radar-bot
+  cancel-in-progress: false
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar bibliotecas
+        run: pip install pandas numpy requests scipy
+      - name: Rodar a validação nos 30 maiores ativos
+        run: python files/validacao_ampla.py
+      - name: Salvar o resultado
+        run: |
+          git config user.name "radar-bot"
+          git config user.email "radar-bot@users.noreply.github.com"
+          git add files/dados/validacao_ampla.csv
+          git diff --cached --quiet || (git commit -m "Atualiza validação ampla" && git pull --rebase && git push)
