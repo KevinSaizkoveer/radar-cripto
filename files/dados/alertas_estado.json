@@ -12,9 +12,9 @@
   "ultimo_alerta": "2026-12-14T20:27:07.559354+00:00"
  },
  "SOLUSDT": {
-  "nivel": "média",
-  "candidato": "alta",
-  "contagem": 1,
-  "ultimo_alerta": "2026-12-17T08:54:56.121617+00:00"
+  "nivel": "alta",
+  "candidato": null,
+  "contagem": 0,
+  "ultimo_alerta": "2026-12-17T17:39:16.887877+00:00"
  }
 }
