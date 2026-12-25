@@ -6,10 +6,10 @@
   "ultimo_alerta": "2026-12-20T15:40:47.605320+00:00"
  },
  "ETHUSDT": {
-  "nivel": "média",
-  "candidato": "alta",
-  "contagem": 1,
-  "ultimo_alerta": "2026-12-25T07:07:15.536967+00:00"
+  "nivel": "alta",
+  "candidato": null,
+  "contagem": 0,
+  "ultimo_alerta": "2026-12-25T12:53:39.330837+00:00"
  },
  "SOLUSDT": {
   "nivel": "média",
