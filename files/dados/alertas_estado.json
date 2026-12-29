@@ -1,9 +1,9 @@
 {
  "BTCUSDT": {
-  "nivel": "média",
-  "candidato": "alta",
-  "contagem": 1,
-  "ultimo_alerta": "2026-12-29T14:53:14.245123+00:00"
+  "nivel": "alta",
+  "candidato": null,
+  "contagem": 0,
+  "ultimo_alerta": "2026-12-29T16:52:35.133714+00:00"
  },
  "ETHUSDT": {
   "nivel": "média",
@@ -13,8 +13,8 @@
  },
  "SOLUSDT": {
   "nivel": "baixa",
-  "candidato": null,
-  "contagem": 0,
+  "candidato": "média",
+  "contagem": 1,
   "ultimo_alerta": "2026-12-29T14:53:14.245123+00:00"
  }
 }
