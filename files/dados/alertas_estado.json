@@ -7,8 +7,8 @@
  },
  "ETHUSDT": {
   "nivel": "média",
-  "candidato": null,
-  "contagem": 0,
+  "candidato": "alta",
+  "contagem": 1,
   "ultimo_alerta": "2027-01-02T12:49:40.635204+00:00"
  },
  "SOLUSDT": {
